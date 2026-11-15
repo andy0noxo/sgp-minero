@@ -322,9 +322,7 @@ class UploadApiTests(TestCase):
             ],
         )
 
-        oversized = SimpleUploadedFile(
-            "gigante.xlsx", b"x" * (10 * 1024 * 1024 + 1)
-        )
+        oversized = SimpleUploadedFile("gigante.xlsx", b"x" * (10 * 1024 * 1024 + 1))
         over_resp = self.client.post(
             "/api/v1/uploads/headers/",
             {"file": oversized},

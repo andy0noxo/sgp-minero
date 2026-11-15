@@ -57,6 +57,7 @@ jobs:
           echo "AES_SECRET_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" >> .env
           echo "DJANGO_DEBUG=True" >> .env
           echo "DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,backend" >> .env
+          echo "RESET_DB_ON_CONTAINER_CREATE=False" >> .env
 
       - name: Levantar contenedores Docker
         # Levanta solo la BD y el Backend usando tu propio docker-compose
