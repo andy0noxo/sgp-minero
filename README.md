@@ -406,7 +406,7 @@ Las decisiones funcionales y de arquitectura vigentes son las siguientes:
 - [`database/README.md`](database/README.md): operación de PostgreSQL, volumen
   `pgdata` y detalle de las 6 entidades del esquema híbrido (`JSONB`).
 - [`archivos_prueba_cargador/README.md`](archivos_prueba_cargador/README.md): catálogo del archivo maestro (`600` trabajadores únicos) y los 5 archivos `.xlsx` de prueba para el rol `Cargador` (`10`, `25`, `50`, `100` y `500` filas).
-- `Fase 2/Evidencias Proyecto/plan de prueba.docx`: Plan Maestro de Pruebas y Aseguramiento de Calidad (QA) en formato Word institucional Duoc UC con 90 casos de prueba (Unitarias, Caja Negra, Integración, Rendimiento y Seguridad) y suite automatizada de 82 tests.
+- `Fase 2/Evidencias Proyecto/plan de prueba.docx`: Plan Maestro de Pruebas y Aseguramiento de Calidad (QA) en formato Word institucional Duoc UC con 96 casos de prueba (Unitarias, Caja Negra, Integración, Rendimiento y Seguridad/Cumplimiento Normativo) y suite automatizada de 82 tests.
 - `Fase 2/Evidencias Proyecto/DOCUMENTACIÓN ÁGIL - FASE 1_ SGP-MINERO.docx`: Documentación Ágil completa (Línea Base Fase 1 + Actualizaciones Sprints 0 al 3) con los diagramas actualizados de Arquitectura, Modelo Relacional de 6 tablas y Diagramas UML.
 - `Fase 2/Evidencias Proyecto/Documentación Scrum Fase 2.docx`: Evidencias formales de las ceremonias Scrum (*Sprint Planning, Sprint Backlog, Scrumboard, Burndown Chart, Daily Meetings, Impediment Log, Releases, Reviews y Retrospectives* de los Sprints 1 a 3).
 - `Fase 2/Evidencias Proyecto/Daily Scrum (3).xlsx`: Registro continuo y detallado de las reuniones diarias Daily Standup de los Sprints 1, 2 y 3 (actualizado al `16-11-2026`).
