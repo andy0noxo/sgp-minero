@@ -36,7 +36,7 @@ El proyecto opera bajo una arquitectura de servicios contenerizados desacoplados
 * SimpleJWT & Argon2 (`argon2-cffi`) (Autenticación JWT y hashing resistente a GPU)  
 * Pandas & Openpyxl (Motor de ingesta y lectura de Excel y CSV)  
 * Cryptography (Módulo `Fernet` `AES-128-CBC + HMAC-SHA256` para cifrado PII)  
-* Gunicorn, WhiteNoise, Pytest, Flake8 & Black (Servidor WSGI de producción, servicio de estáticos, suite de **75 pruebas automatizadas** y linters/formateadores contenerizados)
+* Gunicorn, WhiteNoise, Pytest, Flake8 & Black (Servidor WSGI de producción, servicio de estáticos, suite de **77 pruebas automatizadas** y linters/formateadores contenerizados)
 
 **Base de Datos & DevSecOps:**
 
@@ -390,8 +390,9 @@ Las decisiones funcionales y de arquitectura vigentes son las siguientes:
   exportación masiva en servidor de todos los resultados.
 - El cifrado de PII se implementa con `Fernet`, basado en `AES-128-CBC` y
   `HMAC-SHA256`, mediante la llave `AES_SECRET_KEY`.
-- **Gestión de Usuarios (`SGP-28`) y Auditoría Operativa (`SGP-29`)** se encuentran **100% implementadas y operativas**: sus modelos (`Rol`, `Usuario`, `RegistroAuditoria` con bitácora inmutable de `LOGIN_EXITOSO`, `LOGIN_FALLIDO`, `CUENTA_BLOQUEADA`, `LOGIN_BLOQUEADO`, `PROCESAR_CARGA_VIAJES`, `IMPORTAR_MAESTRO_PERSONAS`, `CREAR_USUARIO`, `ACTUALIZAR_USUARIO` y `EXPORTAR_AUDITORIA`), sus vistas React (`UsersView.jsx` y `AuditView.jsx`), sus rutas protegidas RBAC (`/usuarios` y `/auditoria`) y sus endpoints DRF (`/api/v1/users/` y `/api/v1/audit-logs/` con exportación CSV UTF-8 BOM) están completamente integrados, manteniendo **Django Admin (`/admin/`)** como consola administrativa nativa auxiliar.
-- **Asistente Visual Paso a Paso (`US-EXTRA-01 / SGP-30`):** Implementado al **100%** tanto en la vista de subida (`/carga`) como en el historial (`Mis Cargas` en `/historial`), guiando al `Cargador` en 4 etapas (inspección estructural del Excel, comparador de encabezados con muestras reales para los 3 campos troncales + 6 columnas variables mineras, vista previa de la tabla estandarizada con modalidad de fecha de vuelo e insignias `Fernet`, y trazabilidad de las 4 fases del pipeline backend).
+- **Gestión de Usuarios (`SGP-28`) y Auditoría Operativa (`SGP-29`)** se encuentran **100% implementadas y operativas**: sus modelos (`Rol`, `Usuario`, `RegistroAuditoria` con bitácora inmutable de `LOGIN_EXITOSO`, `LOGIN_FALLIDO`, `CUENTA_BLOQUEADA`, `LOGIN_BLOQUEADO`, `PROCESAR_CARGA_VIAJES`, `DETECCION_ARCHIVO_DUPLICADO`, `RECARGA_ARCHIVO_DUPLICADO`, `IMPORTAR_MAESTRO_PERSONAS`, `CREAR_USUARIO`, `ACTUALIZAR_USUARIO` y `EXPORTAR_AUDITORIA`), sus vistas React (`UsersView.jsx` y `AuditView.jsx` con **Ficha Forense interactiva**, filtros multi-criterio por rol/acción/módulo/fechas/severidad, presets de escenarios reales y **Descarga Personalizada** en `.CSV` UTF-8 BOM o `.JSON` forense seleccionando columnas y alcance), sus rutas protegidas RBAC (`/usuarios` y `/auditoria`) y sus endpoints DRF (`/api/v1/users/` y `/api/v1/audit-logs/`) están completamente integrados, manteniendo **Django Admin (`/admin/`)** como consola administrativa nativa auxiliar.
+- **Control Inteligente de Archivos Excel Duplicados y Re-subidas (`compute_excel_fingerprint` + `evaluate_duplicate_upload`):** Durante la pre-inspección (`POST /api/v1/uploads/headers/`) y el procesamiento (`POST /api/v1/uploads/process/`), el sistema evalúa **5 dimensiones estructurales y criptográficas** del archivo Excel (1. Nombre de archivo, 2. Cantidad de columnas, 3. Cantidad de filas útiles con contenido, 4. Nombres de encabezados y 5. Hash canónico `SHA-256` del contenido de celdas), detectando tanto duplicados exactos (`EXACT_DUPLICATE`) como archivos con **distinto nombre pero idéntico contenido** (`CONTENT_DUPLICATE_RENAMED`) o misma estructura con celdas editadas (`SAME_NAME_AND_STRUCTURE_MODIFIED`), notificando en tiempo real al `Cargador` y asentando las trazas `DETECCION_ARCHIVO_DUPLICADO` y `RECARGA_ARCHIVO_DUPLICADO` en `RegistroAuditoria`.
+- **Asistente Visual Paso a Paso (`US-EXTRA-01 / SGP-30`):** Implementado al **100%** tanto en la vista de subida (`/carga`) como en el historial (`Mis Cargas` en `/historial`), guiando al `Cargador` en 4 etapas (inspección estructural del Excel + detector de duplicidad, comparador de encabezados con muestras reales para los 3 campos troncales + 6 columnas variables mineras, vista previa de la tabla estandarizada con modalidad de fecha de vuelo e insignias `Fernet`, y trazabilidad de las 4 fases del pipeline backend).
 - Centro de emisión, agencia, canal de compra y sitio operacional quedan
   fuera del MVP hasta que exista una definición empresarial y un catálogo
   oficial.
@@ -399,11 +400,11 @@ Las decisiones funcionales y de arquitectura vigentes son las siguientes:
 ### Documentación del repositorio
 
 - [`backend/README.md`](backend/README.md): contratos detallados de la API
-  `/api/v1/`, autenticación JWT/Argon2, despliegue Gunicorn/Render y cobertura QA (`75` pruebas automatizadas).
+  `/api/v1/`, autenticación JWT/Argon2, despliegue Gunicorn/Render y cobertura QA (`77` pruebas automatizadas).
 - [`database/README.md`](database/README.md): operación de PostgreSQL, volumen
   `pgdata` y detalle de las 6 entidades del esquema híbrido (`JSONB`).
 - [`archivos_prueba_cargador/README.md`](archivos_prueba_cargador/README.md): catálogo del archivo maestro (`600` trabajadores únicos) y los 5 archivos `.xlsx` de prueba para el rol `Cargador` (`10`, `25`, `50`, `100` y `500` filas).
-- `Fase 2/Evidencias Proyecto/plan de prueba.docx`: Plan Maestro de Pruebas y Aseguramiento de Calidad (QA) en formato Word institucional Duoc UC con 90 casos de prueba (Unitarias, Caja Negra, Integración, Rendimiento y Seguridad) y suite automatizada de 75 tests.
+- `Fase 2/Evidencias Proyecto/plan de prueba.docx`: Plan Maestro de Pruebas y Aseguramiento de Calidad (QA) en formato Word institucional Duoc UC con 90 casos de prueba (Unitarias, Caja Negra, Integración, Rendimiento y Seguridad) y suite automatizada de 77 tests.
 - `Fase 2/Evidencias Proyecto/DOCUMENTACIÓN ÁGIL - FASE 1_ SGP-MINERO.docx`: Documentación Ágil completa (Línea Base Fase 1 + Actualizaciones Sprints 0 al 3) con los diagramas actualizados de Arquitectura, Modelo Relacional de 6 tablas y Diagramas UML.
 - `Fase 2/Evidencias Proyecto/Documentación Scrum Fase 2.docx`: Evidencias formales de las ceremonias Scrum (*Sprint Planning, Sprint Backlog, Scrumboard, Burndown Chart, Daily Meetings, Impediment Log, Releases, Reviews y Retrospectives* de los Sprints 1 a 3).
 - `Fase 2/Evidencias Proyecto/Daily Scrum (3).xlsx`: Registro continuo y detallado de las reuniones diarias Daily Standup de los Sprints 1, 2 y 3.

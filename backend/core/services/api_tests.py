@@ -6,14 +6,21 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from core.models import LoteCarga, Maestro_Personas, RegistroViaje, Rol, Usuario
+from core.models import (
+    LoteCarga,
+    Maestro_Personas,
+    RegistroAuditoria,
+    RegistroViaje,
+    Rol,
+    Usuario,
+)
 
 
-def excel_upload(rows):
+def excel_upload(rows, filename="viajes.xlsx"):
     output = BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         pd.DataFrame(rows).to_excel(writer, index=False)
-    return SimpleUploadedFile("viajes.xlsx", output.getvalue())
+    return SimpleUploadedFile(filename, output.getvalue())
 
 
 class UploadApiTests(TestCase):
@@ -330,3 +337,111 @@ class UploadApiTests(TestCase):
         )
         self.assertEqual(over_resp.status_code, 400)
         self.assertEqual(over_resp.data["error"]["code"], "INVALID_FILE")
+
+    @override_settings(AES_SECRET_KEY=Fernet.generate_key().decode())
+    def test_duplicate_excel_detection_exact_renamed_and_modified_with_audit(self):
+        rows_v1 = [
+            {
+                "Rut": "12345678-5",
+                "Nombre": "María Pérez",
+                "Fecha_Vuelo": "2026-11-15",
+                "Aerolinea": "LATAM",
+            }
+        ]
+        # 1. Primera subida (archivo nuevo)
+        first_proc = self.client.post(
+            "/api/v1/uploads/process/",
+            {
+                "file": excel_upload(rows_v1, filename="nomina_turno_1.xlsx"),
+                "mapping": '{"map_rut": "Rut", "map_nombre": "Nombre"}',
+            },
+            format="multipart",
+        )
+        self.assertEqual(first_proc.status_code, 200)
+        self.assertFalse(first_proc.data["data"]["duplicate_warning"]["detected"])
+        first_lote_id = first_proc.data["data"]["lote_id"]
+
+        # 2. Subir exactamente el mismo archivo (mismo nombre y contenido)
+        dup_headers = self.client.post(
+            "/api/v1/uploads/headers/",
+            {"file": excel_upload(rows_v1, filename="nomina_turno_1.xlsx")},
+            format="multipart",
+        )
+        self.assertEqual(dup_headers.status_code, 200)
+        dup_warn = dup_headers.data["data"]["duplicate_warning"]
+        self.assertTrue(dup_warn["detected"])
+        self.assertEqual(dup_warn["match_type"], "EXACT_DUPLICATE")
+        self.assertTrue(dup_warn["checks"]["mismo_nombre_archivo"])
+        self.assertTrue(dup_warn["checks"]["misma_cantidad_columnas"])
+        self.assertTrue(dup_warn["checks"]["misma_cantidad_filas_utiles"])
+        self.assertTrue(dup_warn["checks"]["mismos_encabezados"])
+        self.assertTrue(dup_warn["checks"]["mismo_contenido_sha256"])
+        self.assertEqual(dup_warn["previous_upload"]["lote_id"], first_lote_id)
+
+        # Verificar que quedó registrado DETECCION_ARCHIVO_DUPLICADO en Auditoría
+        self.assertTrue(
+            RegistroAuditoria.objects.filter(
+                accion="DETECCION_ARCHIVO_DUPLICADO",
+                modulo="INGESTA",
+                metadata__tipo_duplicidad="EXACT_DUPLICATE",
+            ).exists()
+        )
+
+        # 3. Subir archivo con distinto nombre pero idéntico en contenido
+        renamed_headers = self.client.post(
+            "/api/v1/uploads/headers/",
+            {"file": excel_upload(rows_v1, filename="copia_renombrada_v2.xlsx")},
+            format="multipart",
+        )
+        self.assertEqual(renamed_headers.status_code, 200)
+        ren_warn = renamed_headers.data["data"]["duplicate_warning"]
+        self.assertTrue(ren_warn["detected"])
+        self.assertEqual(ren_warn["match_type"], "CONTENT_DUPLICATE_RENAMED")
+        self.assertFalse(ren_warn["checks"]["mismo_nombre_archivo"])
+        self.assertTrue(ren_warn["checks"]["misma_cantidad_columnas"])
+        self.assertTrue(ren_warn["checks"]["misma_cantidad_filas_utiles"])
+        self.assertTrue(ren_warn["checks"]["mismos_encabezados"])
+        self.assertTrue(ren_warn["checks"]["mismo_contenido_sha256"])
+
+        # Procesar recarga del archivo renombrado y verificar auditoría
+        renamed_proc = self.client.post(
+            "/api/v1/uploads/process/",
+            {
+                "file": excel_upload(rows_v1, filename="copia_renombrada_v2.xlsx"),
+                "mapping": '{"map_rut": "Rut", "map_nombre": "Nombre"}',
+            },
+            format="multipart",
+        )
+        self.assertEqual(renamed_proc.status_code, 200)
+        self.assertTrue(renamed_proc.data["data"]["duplicate_warning"]["detected"])
+        self.assertTrue(
+            RegistroAuditoria.objects.filter(
+                accion="RECARGA_ARCHIVO_DUPLICADO",
+                modulo="INGESTA",
+                metadata__tipo_duplicidad="CONTENT_DUPLICATE_RENAMED",
+            ).exists()
+        )
+
+        # 4. Subir archivo con el mismo nombre y estructura pero contenido modificado
+        rows_v2 = [
+            {
+                "Rut": "12345678-5",
+                "Nombre": "María Pérez",
+                "Fecha_Vuelo": "2026-11-22",
+                "Aerolinea": "SKY",
+            }
+        ]
+        mod_headers = self.client.post(
+            "/api/v1/uploads/headers/",
+            {"file": excel_upload(rows_v2, filename="nomina_turno_1.xlsx")},
+            format="multipart",
+        )
+        self.assertEqual(mod_headers.status_code, 200)
+        mod_warn = mod_headers.data["data"]["duplicate_warning"]
+        self.assertTrue(mod_warn["detected"])
+        self.assertEqual(mod_warn["match_type"], "SAME_NAME_AND_STRUCTURE_MODIFIED")
+        self.assertTrue(mod_warn["checks"]["mismo_nombre_archivo"])
+        self.assertTrue(mod_warn["checks"]["misma_cantidad_columnas"])
+        self.assertTrue(mod_warn["checks"]["misma_cantidad_filas_utiles"])
+        self.assertTrue(mod_warn["checks"]["mismos_encabezados"])
+        self.assertFalse(mod_warn["checks"]["mismo_contenido_sha256"])

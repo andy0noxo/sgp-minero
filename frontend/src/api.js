@@ -168,27 +168,58 @@ export function getAuditLogs(filters = {}) {
 }
 
 export async function downloadAuditCsv(filters = {}) {
+  return downloadAuditReport({ ...filters, format: 'csv' });
+}
+
+export async function downloadAuditReport(options = {}) {
+  const {
+    format = 'csv',
+    filename = '',
+    cols = [],
+    ids = [],
+    ...filters
+  } = options;
+  const exportFormat = String(format).toLowerCase() === 'json' ? 'json' : 'csv';
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
     if (value !== undefined && value !== null && value !== '') {
       params.set(key, value);
     }
   });
-  params.set('export', 'csv');
+  if (Array.isArray(cols) && cols.length > 0) {
+    params.set('cols', cols.join(','));
+  } else if (typeof cols === 'string' && cols.trim()) {
+    params.set('cols', cols.trim());
+  }
+  if (Array.isArray(ids) && ids.length > 0) {
+    params.set('ids', ids.join(','));
+  } else if (typeof ids === 'string' && ids.trim()) {
+    params.set('ids', ids.trim());
+  }
+  params.set('export', exportFormat);
+
   const headers = {};
   if (accessToken) headers['Authorization'] = `Bearer ${accessToken}`;
   const response = await fetch(`${API_BASE_URL}/audit-logs/?${params.toString()}`, {
     method: 'GET',
     headers,
+    credentials: 'include',
   });
   if (!response.ok) {
-    throw new Error('Error al descargar el archivo CSV de auditoría.');
+    throw new Error(`Error al descargar el reporte de auditoría en formato ${exportFormat.toUpperCase()}.`);
   }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `auditoria-${new Date().toISOString().slice(0, 10)}.csv`;
+  const dateSuffix = new Date().toISOString().slice(0, 10);
+  const cleanCustomName = String(filename || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  const baseName = cleanCustomName || `auditoria-sgp-${dateSuffix}`;
+  link.download = baseName.endsWith(`.${exportFormat}`)
+    ? baseName
+    : `${baseName}.${exportFormat}`;
   link.click();
   URL.revokeObjectURL(url);
 }

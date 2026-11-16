@@ -157,11 +157,13 @@ El rol `Cargador` utiliza estos endpoints protegidos:
 
 - `POST /api/v1/uploads/headers/` con el campo multipart `file` para inspeccionar la estructura del archivo `.xlsx`, retornando en memoria RAM:
   - `headers`: lista de encabezados detectados en la primera fila.
-  - `file_summary`: resumen técnico `{ total_rows, non_empty_rows, total_columns }`.
+  - `file_summary`: resumen técnico `{ total_rows, non_empty_rows, total_columns, content_hash_short }`.
+  - `file_fingerprint`: huella estructural y criptográfica `SHA-256` del archivo (`filename`, `total_columns`, `non_empty_rows`, `headers`, `headers_hash`, `rows_only_hash`, `content_hash`).
+  - `duplicate_warning`: evaluación en 5 dimensiones frente al historial de cargas (`mismo_nombre_archivo`, `misma_cantidad_columnas`, `misma_cantidad_filas_utiles`, `mismos_encabezados`, `mismo_contenido_sha256`), clasificando coincidencias en `EXACT_DUPLICATE`, `CONTENT_DUPLICATE_RENAMED`, `SAME_NAME_AND_STRUCTURE_MODIFIED` o `SAME_FILENAME_ONLY`, y registrando automáticamente `DETECCION_ARCHIVO_DUPLICADO` en `RegistroAuditoria` cuando se detecta una coincidencia.
   - `column_samples`: diccionario con los primeros 3 valores representativos no vacíos por columna para asistir el emparejamiento visual.
   - `preview_rows`: muestra paginada de hasta 15 filas útiles para la previsualización previa de la nómina en cliente sin persistir PII en BD.
 - `POST /api/v1/uploads/process/` con los campos multipart `file` y `mapping`.
-  El mapper exige `map_rut` y `map_nombre`, admite `map_fecha_vuelo` (con clasificación automática de los 5 formatos de fecha de vuelo mineros en `fecha_vuelo` y `tipo_fecha_vuelo`) y permite asignar las **6 columnas variables típicas de pasajes mineros** (`map_origen -> origen`, `map_destino -> destino`, `map_aerolinea -> aerolinea`, `map_turno -> turno`, `map_telefono -> telefono_contacto`, `map_anotaciones -> anotaciones`). Además, inyecta automáticamente desde `Maestro_Personas` los campos oficiales `faena`, `centro_costo` y `estado_habilitacion`, y empaqueta cualquier columna adicional no mapeada dentro de `columnas_dinamicas_jsonb`.
+  El mapper exige `map_rut` y `map_nombre`, admite `map_fecha_vuelo` (con clasificación automática de los 5 formatos de fecha de vuelo mineros en `fecha_vuelo` y `tipo_fecha_vuelo`) y permite asignar las **6 columnas variables típicas de pasajes mineros** (`map_origen -> origen`, `map_destino -> destino`, `map_aerolinea -> aerolinea`, `map_turno -> turno`, `map_telefono -> telefono_contacto`, `map_anotaciones -> anotaciones`). Además, inyecta automáticamente desde `Maestro_Personas` los campos oficiales `faena`, `centro_costo` y `estado_habilitacion`, empaqueta cualquier columna adicional no mapeada dentro de `columnas_dinamicas_jsonb`, y si el archivo corresponde a una re-carga de un archivo previamente subido, asienta adicionalmente el evento `RECARGA_ARCHIVO_DUPLICADO` en `RegistroAuditoria`.
 
 El procesamiento exitoso devuelve `200`. Si existen rechazos parciales,
 devuelve `207 Multi-Status` y conserva las filas válidas en una transacción atómica. La respuesta contiene
@@ -241,9 +243,9 @@ El rol `Administrador` cuenta con control administrativo completo de usuarios me
 
 El rol `Administrador` dispone de un endpoint exclusivo y de solo lectura para auditar los eventos operacionales y de seguridad del sistema:
 
-- `GET /api/v1/audit-logs/`: Retorna la lista paginada de eventos registrados en PostgreSQL (`registro_auditoria`), junto con los conteos agregados para las tarjetas KPI de conformidad (`total`, `exitosas`, `fallidos`, `seguridad`, `advertencias`).
-- **Filtros admitidos:** Búsqueda abierta `search` (por usuario, IP, acción, módulo o archivo), filtro por módulo `modulo` (`AUTENTICACION`, `INGESTA`, `MAESTRO_PERSONAS`, `USUARIOS`, `AUDITORIA`), filtro por estado/resultado `resultado` (`EXITOSO`, `FALLIDO` o pills `success`, `warning`, `danger`), rango de fechas `from` y `to` (`YYYY-MM-DD`), y parámetros de paginación `page` y `page_size`.
-- **Exportación CSV certificada:** Al solicitar `export=csv` o `format=csv`, el endpoint genera un archivo descargable con firma de orden de bytes `UTF-8 BOM` (`\ufeff`), campos delimitados por comas entre comillas y cabeceras oficiales. Esta operación registra automáticamente su propia traza inmutable en auditoría (`EXPORTAR_AUDITORIA`).
+- `GET /api/v1/audit-logs/`: Retorna la lista paginada de eventos registrados en PostgreSQL (`registro_auditoria`), junto con los conteos agregados para las tarjetas KPI de conformidad (`total`, `exitosas`, `fallidos`, `seguridad`, `advertencias`, `duplicados`).
+- **Filtros admitidos:** Búsqueda abierta `search` (por usuario, RUT, IP, acción, módulo, nombre de archivo o ID de lote), filtro por módulo `modulo` (`AUTENTICACION`, `INGESTA`, `MAESTRO_PERSONAS`, `USUARIOS`, `AUDITORIA`), filtro por acción específica `accion` (o alias grupales como `DUPLICADOS` y `SEGURIDAD_ACCESO`), filtro por rol `rol` (`Administrador`, `Cargador`, `Consultor`, `Sistema`), filtro por estado/resultado `resultado` (`EXITOSO`, `FALLIDO` o pills `success`, `warning`, `danger`), selección explícita de eventos `ids`, rango de fechas `from` y `to` (`YYYY-MM-DD`), y parámetros de paginación `page` y `page_size`.
+- **Exportación personalizada en CSV (UTF-8 BOM) y JSON forense:** Al solicitar `export=csv` (o `format=csv`) o `export=json`, el endpoint genera un reporte descargable permitiendo personalizar las columnas a incluir mediante `cols` (`id`, `timestamp`, `user`, `role`, `user_email`, `rut`, `ip`, `module`, `action`, `resultado`, `severity_label`, `archivo_origen`, `lote_id`, `duplicidad`, `details`, `hash`) y el alcance mediante `ids` o los filtros activos. Cuando no se especifica `cols`, conserva las 10 columnas oficiales por defecto. Toda exportación registra automáticamente su propia traza inmutable en auditoría (`EXPORTAR_AUDITORIA`).
 - **Protección de solo lectura:** El endpoint rechaza estrictamente cualquier intento de escritura (`POST`, `PUT`, `PATCH`, `DELETE`) con `HTTP 405 Method Not Allowed`.
 - **Privacidad y cumplimiento Ley 19.628:** La auditoría registra identificadores de lote, cantidades, motivos de fallo e IPs, garantizando **cero exposición de datos PII de pasajeros** (nombres sin cifrar o contraseñas).
 
@@ -357,7 +359,7 @@ El script `backend/production_entrypoint.sh` automatiza este proceso en Render/p
 
 ## Cobertura de QA
 
-La suite automatizada cuenta con **75 pruebas** distribuidas en 8 módulos
+La suite automatizada cuenta con **77 pruebas** distribuidas en 8 módulos
 (`core/tests.py`, `core/services/tests.py`, `core/services/api_tests.py`,
 `core/services/tests_master_import.py`, `core/services/tests_dashboard.py`,
 `core/services/tests_user_management.py`, `core/services/tests_audit.py` y
@@ -414,7 +416,7 @@ La suite automatizada cuenta con **75 pruebas** distribuidas en 8 módulos
   y auditoría SQL en PostgreSQL certificando tokens Fernet y cero PII en plano
   (`US-14 / SGP-26`, `core/services/tests_stress.py`).
 
-La suite completa consta de **75 pruebas automatizadas** que se ejecutan
+La suite completa consta de **77 pruebas automatizadas** que se ejecutan
 íntegramente en verde (`100% pass`).
 
 Para ejecutar todos los archivos de pruebas descubiertos por pytest:

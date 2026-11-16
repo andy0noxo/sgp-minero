@@ -67,11 +67,14 @@ class UserManagementSerializer(serializers.ModelSerializer):
 
 class AuditLogSerializer(serializers.ModelSerializer):
     user = serializers.SerializerMethodField()
+    user_email = serializers.SerializerMethodField()
+    role = serializers.SerializerMethodField()
     rut = serializers.SerializerMethodField()
     ip = serializers.SerializerMethodField()
     details = serializers.SerializerMethodField()
     hash = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
+    severity_label = serializers.SerializerMethodField()
     timestamp = serializers.SerializerMethodField()
     module = serializers.CharField(source="modulo")
     action = serializers.CharField(source="accion")
@@ -82,6 +85,8 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "id",
             "timestamp",
             "user",
+            "user_email",
+            "role",
             "rut",
             "ip",
             "module",
@@ -89,6 +94,7 @@ class AuditLogSerializer(serializers.ModelSerializer):
             "details",
             "hash",
             "status",
+            "severity_label",
             "resultado",
             "metadata",
         )
@@ -104,6 +110,16 @@ class AuditLogSerializer(serializers.ModelSerializer):
             )
             return f"{email_name} ({role})"
         return "Sistema / Desconocido"
+
+    def get_user_email(self, obj):
+        if obj.usuario:
+            return obj.usuario.email_corporativo
+        return obj.metadata.get("target_email") or "sistema@sgpminero.cl"
+
+    def get_role(self, obj):
+        if obj.usuario and obj.usuario.rol:
+            return obj.usuario.rol.nombre_rol
+        return "Sistema"
 
     def get_rut(self, obj):
         if obj.usuario:
@@ -121,10 +137,21 @@ class AuditLogSerializer(serializers.ModelSerializer):
             if (
                 obj.metadata.get("total_errores", 0) > 0
                 or obj.metadata.get("total_rechazados", 0) > 0
+                or obj.accion
+                in ("DETECCION_ARCHIVO_DUPLICADO", "RECARGA_ARCHIVO_DUPLICADO")
+                or obj.metadata.get("es_archivo_duplicado")
             ):
                 return "warning"
             return "success"
         return "danger"
+
+    def get_severity_label(self, obj):
+        st = self.get_status(obj)
+        if st == "danger":
+            return "Crítico"
+        if st == "warning":
+            return "Advertencia"
+        return "Conforme"
 
     def get_details(self, obj):
         if obj.modulo == "AUTENTICACION":
@@ -143,12 +170,55 @@ class AuditLogSerializer(serializers.ModelSerializer):
                 )
             return f"Intento de acceso denegado ({motivo or 'Credenciales inválidas'})."
         if obj.modulo in ("INGESTA", "CARGA_VIAJES"):
+            if obj.accion == "DETECCION_ARCHIVO_DUPLICADO":
+                archivo = obj.metadata.get("nombre_archivo", "archivo.xlsx")
+                prev_archivo = obj.metadata.get("archivo_previo") or archivo
+                lote_prev = str(obj.metadata.get("lote_previo_id") or "")[:8]
+                tipo = obj.metadata.get("tipo_duplicidad", "EXACT_DUPLICATE")
+                tipo_labels = {
+                    "EXACT_DUPLICATE": (
+                        "duplicado exacto (nombre, estructura y contenido idénticos)"
+                    ),
+                    "CONTENT_DUPLICATE_RENAMED": (
+                        "contenido 100% idéntico con distinto nombre de archivo"
+                    ),
+                    "SAME_NAME_AND_STRUCTURE_MODIFIED": (
+                        "mismo nombre y estructura con contenido modificado"
+                    ),
+                    "SAME_FILENAME_ONLY": (
+                        "mismo nombre de archivo con distinta estructura"
+                    ),
+                }
+                desc_tipo = tipo_labels.get(tipo, "coincidencia de archivo")
+                return (
+                    f"Alerta preventiva en pre-inspección de '{archivo}': se detectó "
+                    f"{desc_tipo} respecto al Lote #{lote_prev} ('{prev_archivo}'). "
+                    f"Se notificó al Cargador."
+                )
+            if obj.accion == "RECARGA_ARCHIVO_DUPLICADO":
+                archivo = obj.metadata.get("nombre_archivo", "archivo.xlsx")
+                prev_archivo = obj.metadata.get("archivo_previo") or archivo
+                lote = str(obj.metadata.get("lote_id", ""))[:8]
+                lote_prev = str(obj.metadata.get("lote_previo_id") or "")[:8]
+                tot = obj.metadata.get("total_procesados", 0)
+                err = obj.metadata.get("total_errores", 0)
+                tipo = obj.metadata.get("tipo_duplicidad", "EXACT_DUPLICATE")
+                return (
+                    f"Re-subida confirmada por Cargador (Lote {lote}, archivo "
+                    f"'{archivo}', coincidencia {tipo} con Lote #{lote_prev} "
+                    f"'{prev_archivo}'): {tot} registros válidos cifrados con Fernet, "
+                    f"{err} rechazados."
+                )
             lote = str(obj.metadata.get("lote_id", ""))[:8]
             tot = obj.metadata.get("total_procesados", 0)
             err = obj.metadata.get("total_errores", 0)
+            archivo = obj.metadata.get("nombre_archivo", "")
+            es_dup = obj.metadata.get("es_archivo_duplicado", False)
+            archivo_part = f" '{archivo}'" if archivo else ""
+            dup_part = " [RE-CARGA DE ARCHIVO DUPLICADO]" if es_dup else ""
             return (
-                f"Nómina procesada (Lote {lote}): {tot} registros válidos "
-                f"cifrados con Fernet, {err} rechazados."
+                f"Nómina procesada{archivo_part} (Lote {lote}): {tot} registros "
+                f"válidos cifrados con Fernet, {err} rechazados.{dup_part}"
             )
         if obj.modulo == "MAESTRO_PERSONAS":
             archivo = obj.metadata.get("nombre_archivo", "archivo")
@@ -165,9 +235,13 @@ class AuditLogSerializer(serializers.ModelSerializer):
             act_label = obj.accion.replace("_", " ").lower()
             return f"Gestión de usuario {target_rut} ({target_email}): {act_label}."
         if obj.modulo == "AUDITORIA":
+            fmt = obj.metadata.get("formato", "CSV")
+            tot_exp = obj.metadata.get("total_exportados", 0)
+            cols_count = obj.metadata.get("columnas_incluidas_count")
+            cols_info = f" ({cols_count} columnas)" if cols_count else ""
             return (
                 f"Exportación de pistas de auditoría: "
-                f"{obj.metadata.get('total_exportados', 0)} registros generados en CSV."
+                f"{tot_exp} registros generados en {fmt}{cols_info}."
             )
         return "Operación del sistema registrada."
 

@@ -208,3 +208,62 @@ class AuditLogApiTests(APITestCase):
             if log["module"] in ("INGESTA", "CARGA_VIAJES"):
                 self.assertNotIn("rut_pasajero", log["details"].lower())
                 self.assertNotIn("nombre_pasajero", log["details"].lower())
+
+    def test_audit_personalized_filters_and_custom_csv_json_exports(self):
+        dup_event = RegistroAuditoria.objects.create(
+            usuario=self.cargador_user,
+            accion="DETECCION_ARCHIVO_DUPLICADO",
+            modulo="INGESTA",
+            resultado=RegistroAuditoria.Resultado.EXITOSO,
+            metadata={
+                "nombre_archivo": "nomina_duplicada.xlsx",
+                "archivo_previo": "nomina_original.xlsx",
+                "lote_previo_id": "11112222-3333-4444-5555-666677778888",
+                "tipo_duplicidad": "CONTENT_DUPLICATE_RENAMED",
+                "es_archivo_duplicado": True,
+            },
+        )
+        self.client.force_authenticate(user=self.admin_user)
+
+        # 1. Filtrar por grupo de duplicados
+        res_dup = self.client.get("/api/v1/audit-logs/?accion=DUPLICADOS")
+        self.assertEqual(res_dup.status_code, status.HTTP_200_OK)
+        dup_results = res_dup.json()["data"]["results"]
+        self.assertEqual(len(dup_results), 1)
+        self.assertEqual(dup_results[0]["id"], str(dup_event.id))
+        self.assertEqual(dup_results[0]["status"], "warning")
+        self.assertGreaterEqual(res_dup.json()["data"]["counts"]["duplicados"], 1)
+
+        # 2. Filtrar por rol Cargador
+        res_role = self.client.get("/api/v1/audit-logs/?rol=Cargador")
+        self.assertEqual(res_role.status_code, status.HTTP_200_OK)
+        for item in res_role.json()["data"]["results"]:
+            self.assertEqual(item["role"], "Cargador")
+
+        # 3. Exportación CSV personalizada (columnas e IDs seleccionados)
+        res_custom_csv = self.client.get(
+            f"/api/v1/audit-logs/?export=csv&ids={dup_event.id}"
+            "&cols=id,timestamp,action,archivo_origen,duplicidad"
+        )
+        self.assertEqual(res_custom_csv.status_code, status.HTTP_200_OK)
+        csv_text = res_custom_csv.content.decode("utf-8")
+        self.assertTrue(csv_text.startswith("\ufeff"))
+        self.assertIn('"Archivo / Recurso"', csv_text)
+        self.assertIn('"Control Duplicidad"', csv_text)
+        self.assertIn("nomina_duplicada.xlsx", csv_text)
+        self.assertIn("CONTENT_DUPLICATE_RENAMED", csv_text)
+
+        # 4. Exportación JSON forense personalizada
+        res_json = self.client.get(
+            f"/api/v1/audit-logs/?export=json&ids={dup_event.id}"
+            "&cols=id,timestamp,action,duplicidad"
+        )
+        self.assertEqual(res_json.status_code, status.HTTP_200_OK)
+        self.assertIn("application/json", res_json["Content-Type"])
+        import json
+
+        payload = json.loads(res_json.content.decode("utf-8"))
+        self.assertEqual(payload["reporte_auditoria"]["total_registros"], 1)
+        self.assertEqual(
+            payload["eventos"][0]["duplicidad"], "CONTENT_DUPLICATE_RENAMED"
+        )

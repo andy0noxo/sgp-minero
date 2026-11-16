@@ -205,6 +205,9 @@ export default function UploadExcelView({ role }) {
   const [file, setFile] = useState(null);
   const [headers, setHeaders] = useState([]);
   const [fileSummary, setFileSummary] = useState(null);
+  const [fileFingerprint, setFileFingerprint] = useState(null);
+  const [duplicateWarning, setDuplicateWarning] = useState(null);
+  const [confirmDuplicateUpload, setConfirmDuplicateUpload] = useState(false);
   const [columnSamples, setColumnSamples] = useState({});
   const [previewRows, setPreviewRows] = useState([]);
   const [mapping, setMapping] = useState(INITIAL_MAPPING);
@@ -228,6 +231,9 @@ export default function UploadExcelView({ role }) {
     setFile(null);
     setHeaders([]);
     setFileSummary(null);
+    setFileFingerprint(null);
+    setDuplicateWarning(null);
+    setConfirmDuplicateUpload(false);
     setColumnSamples({});
     setPreviewRows([]);
     setMapping(INITIAL_MAPPING);
@@ -235,7 +241,7 @@ export default function UploadExcelView({ role }) {
     setResult(null);
     setCurrentStep(1);
     setError(message);
-    setToast({ title, message });
+    setToast({ type: 'error', title, message });
   };
 
   const selectFile = (candidate) => {
@@ -275,6 +281,9 @@ export default function UploadExcelView({ role }) {
     setFile(candidate);
     setHeaders([]);
     setFileSummary(null);
+    setFileFingerprint(null);
+    setDuplicateWarning(null);
+    setConfirmDuplicateUpload(false);
     setColumnSamples({});
     setPreviewRows([]);
     setMapping(INITIAL_MAPPING);
@@ -293,6 +302,9 @@ export default function UploadExcelView({ role }) {
     setFile(null);
     setHeaders([]);
     setFileSummary(null);
+    setFileFingerprint(null);
+    setDuplicateWarning(null);
+    setConfirmDuplicateUpload(false);
     setColumnSamples({});
     setPreviewRows([]);
     setMapping(INITIAL_MAPPING);
@@ -313,16 +325,27 @@ export default function UploadExcelView({ role }) {
       const data = response.data || {};
       const detectedHeaders = data.headers || [];
       const detectedMap = autoDetectStandardColumns(detectedHeaders);
+      const dupWarn = data.duplicate_warning || null;
       setHeaders(detectedHeaders);
       setFileSummary(data.file_summary || null);
+      setFileFingerprint(data.file_fingerprint || null);
+      setDuplicateWarning(dupWarn);
+      setConfirmDuplicateUpload(false);
       setColumnSamples(data.column_samples || {});
       setPreviewRows(data.preview_rows || []);
       setMapping(detectedMap);
       setAutoDetectedFields(detectedMap);
+      if (dupWarn?.detected) {
+        setToast({
+          type: 'warning',
+          title: dupWarn.title || 'Archivo previamente cargado detectado',
+          message: dupWarn.message,
+        });
+      }
       setCurrentStep(2);
     } catch (requestError) {
       setError(requestError.message);
-      setToast({ title: 'Error al leer archivo', message: requestError.message });
+      setToast({ type: 'error', title: 'Error al leer archivo', message: requestError.message });
     } finally {
       setLoading(false);
     }
@@ -398,7 +421,16 @@ export default function UploadExcelView({ role }) {
   ].filter(Boolean);
   const isSameColumnSelected = new Set(selectedRealColumns).size !== selectedRealColumns.length;
   const isMappingValid = Boolean(isMappingComplete && !isSameColumnSelected);
-  const canSubmit = isAdmin ? Boolean(file) : Boolean(file && headers.length > 0 && isMappingValid);
+  const activeDupWarning = result?.duplicate_warning || duplicateWarning;
+  const isDuplicateDetected = Boolean(!isAdmin && activeDupWarning?.detected);
+  const canSubmit = isAdmin
+    ? Boolean(file)
+    : Boolean(
+        file &&
+          headers.length > 0 &&
+          isMappingValid &&
+          (!isDuplicateDetected || confirmDuplicateUpload)
+      );
 
   const activeFechaCol =
     mapping.map_fecha_vuelo && mapping.map_fecha_vuelo !== '__NONE__' ? mapping.map_fecha_vuelo : '';
@@ -417,9 +449,17 @@ export default function UploadExcelView({ role }) {
       {toast && (
         <aside
           role="alert"
-          className="fixed top-6 right-6 z-50 bg-slate-900 border-l-4 border-rose-500 border border-rose-500/30 rounded-xl shadow-2xl p-4 flex items-start gap-3 max-w-sm animate-in fade-in slide-in-from-top-2"
+          className={`fixed top-6 right-6 z-50 bg-slate-900 border-l-4 rounded-xl shadow-2xl p-4 flex items-start gap-3 max-w-md animate-in fade-in slide-in-from-top-2 ${
+            toast.type === 'warning'
+              ? 'border-amber-500 border border-amber-500/40'
+              : 'border-rose-500 border border-rose-500/30'
+          }`}
         >
-          <div className="flex-shrink-0 text-rose-400 mt-0.5">
+          <div
+            className={`flex-shrink-0 mt-0.5 ${
+              toast.type === 'warning' ? 'text-amber-400' : 'text-rose-400'
+            }`}
+          >
             <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
               <path
                 fillRule="evenodd"
@@ -430,7 +470,13 @@ export default function UploadExcelView({ role }) {
           </div>
           <div className="flex-1">
             <h4 className="text-xs font-bold text-white">{toast.title}</h4>
-            <p className="text-xs text-rose-200/90 mt-0.5">{toast.message}</p>
+            <p
+              className={`text-xs mt-0.5 ${
+                toast.type === 'warning' ? 'text-amber-200/90' : 'text-rose-200/90'
+              }`}
+            >
+              {toast.message}
+            </p>
           </div>
           <button
             type="button"
@@ -514,6 +560,190 @@ export default function UploadExcelView({ role }) {
             })}
           </ol>
         </nav>
+      )}
+
+      {/* BANNER FORENSE DE DETECCIÓN DE ARCHIVO DUPLICADO / RE-SUBIDA (SOLO CARGADOR) */}
+      {isDuplicateDetected && (
+        <section
+          role="region"
+          aria-label="Alerta de archivo previamente cargado"
+          className="p-5 bg-amber-950/30 border-2 border-amber-500/60 rounded-xl space-y-4 shadow-xl shadow-amber-950/20 animate-in fade-in duration-300"
+        >
+          <div className="flex flex-wrap justify-between items-start gap-3 pb-3 border-b border-amber-500/30">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 text-lg flex-shrink-0">
+                ⚠️
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold text-amber-300">
+                    {activeDupWarning.title || 'Archivo Duplicado o Previamente Subido Detectado'}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                    {activeDupWarning.match_type === 'EXACT_DUPLICATE'
+                      ? 'DUPLICADO EXACTO (100%)'
+                      : activeDupWarning.match_type === 'CONTENT_DUPLICATE_RENAMED'
+                        ? 'MISMO CONTENIDO (DISTINTO NOMBRE)'
+                        : activeDupWarning.match_type === 'SAME_NAME_AND_STRUCTURE_MODIFIED'
+                          ? 'MISMA ESTRUCTURA (DATOS MODIFICADOS)'
+                          : 'COINCIDENCIA DE NOMBRE'}
+                  </span>
+                </div>
+                <p className="text-xs text-amber-100/90 mt-1 leading-relaxed">
+                  {activeDupWarning.message}
+                </p>
+              </div>
+            </div>
+            {!result && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Seleccionar otro archivo
+              </button>
+            )}
+          </div>
+
+          {/* Matriz de evaluación de las 5 dimensiones */}
+          {activeDupWarning.checks && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+              <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">1. Nombre Archivo</p>
+                <p
+                  className={`text-xs font-bold mt-0.5 ${
+                    activeDupWarning.checks.mismo_nombre_archivo ? 'text-amber-400' : 'text-sky-400'
+                  }`}
+                >
+                  {activeDupWarning.checks.mismo_nombre_archivo
+                    ? '⚠️ Nombre Idéntico'
+                    : '🔄 Nombre Distinto'}
+                </p>
+                <p className="text-[10px] text-slate-400 truncate mt-0.5" title={file?.name}>
+                  Actual: {file?.name || activeDupWarning.previous_upload?.nombre_archivo}
+                </p>
+              </div>
+
+              <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">2. N° Columnas</p>
+                <p
+                  className={`text-xs font-bold mt-0.5 ${
+                    activeDupWarning.checks.misma_cantidad_columnas ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {activeDupWarning.checks.misma_cantidad_columnas
+                    ? `⚠️ Igual (${fileFingerprint?.total_columns ?? headers.length} cols)`
+                    : '✓ Distinta cantidad'}
+                </p>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  Previo: {activeDupWarning.previous_upload?.total_columns ?? '—'} columnas
+                </p>
+              </div>
+
+              <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">3. Filas con Contenido</p>
+                <p
+                  className={`text-xs font-bold mt-0.5 ${
+                    activeDupWarning.checks.misma_cantidad_filas_utiles ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {activeDupWarning.checks.misma_cantidad_filas_utiles
+                    ? `⚠️ Igual (${fileFingerprint?.non_empty_rows ?? fileSummary?.non_empty_rows ?? 0} filas)`
+                    : '✓ Distinta cantidad'}
+                </p>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  Previo: {activeDupWarning.previous_upload?.non_empty_rows ?? '—'} filas útiles
+                </p>
+              </div>
+
+              <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">4. Encabezados</p>
+                <p
+                  className={`text-xs font-bold mt-0.5 ${
+                    activeDupWarning.checks.mismos_encabezados ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {activeDupWarning.checks.mismos_encabezados
+                    ? '⚠️ 100% Idénticos'
+                    : '✓ Estructura distinta'}
+                </p>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  Esquema de columnas comparado
+                </p>
+              </div>
+
+              <div className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg">
+                <p className="text-[10px] text-slate-400 uppercase font-semibold">5. Contenido SHA-256</p>
+                <p
+                  className={`text-xs font-bold mt-0.5 ${
+                    activeDupWarning.checks.mismo_contenido_sha256 ? 'text-rose-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {activeDupWarning.checks.mismo_contenido_sha256
+                    ? '🚨 Contenido Idéntico'
+                    : '✏️ Celdas Modificadas'}
+                </p>
+                <p className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
+                  Hash: {(fileFingerprint?.content_hash || '').slice(0, 12) || 'calculado'}...
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Información del lote previo y cómo lo maneja la Auditoría */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {activeDupWarning.previous_upload && (
+              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg space-y-1">
+                <p className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <span>🗂️</span> Referencia de Carga Histórica Detectada
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  Archivo previo:{' '}
+                  <strong className="text-white font-mono">
+                    {activeDupWarning.previous_upload.nombre_archivo}
+                  </strong>{' '}
+                  (Lote{' '}
+                  <span className="font-mono text-amber-400">
+                    #{String(activeDupWarning.previous_upload.lote_id || '').slice(0, 8)}
+                  </span>
+                  )
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Fecha: <span className="text-slate-200">{activeDupWarning.previous_upload.fecha_carga}</span> ·
+                  Cargador: <span className="text-slate-200">{activeDupWarning.previous_upload.cargador_email}</span> ·
+                  Resultado: <span className="text-emerald-400">{activeDupWarning.previous_upload.filas_procesadas} aprobadas</span> /{' '}
+                  <span className="text-rose-400">{activeDupWarning.previous_upload.filas_rechazadas} rechazadas</span>
+                </p>
+              </div>
+            )}
+
+            <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-lg space-y-1">
+              <p className="font-bold text-sky-300 flex items-center gap-1.5">
+                <span>🛡️</span> Registro en Pistas de Auditoría (RegistroAuditoria)
+              </p>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                {result
+                  ? 'Se ha registrado la traza RECARGA_ARCHIVO_DUPLICADO y la marca de duplicidad en PROCESAR_CARGA_VIAJES con el hash SHA-256 y el vínculo al lote original.'
+                  : 'El sistema ya registró el evento preventivo DETECCION_ARCHIVO_DUPLICADO en la auditoría. Si confirmas y procesas nuevamente el archivo, quedará asentado el evento RECARGA_ARCHIVO_DUPLICADO.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Casilla de confirmación explícita para permitir el reprocesamiento */}
+          {!result && (
+            <label className="flex items-center gap-3 p-3 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/30 rounded-lg cursor-pointer transition-colors">
+              <input
+                type="checkbox"
+                checked={confirmDuplicateUpload}
+                onChange={(e) => setConfirmDuplicateUpload(e.target.checked)}
+                className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+              />
+              <span className="text-xs font-semibold text-amber-200">
+                He verificado la alerta de duplicidad y confirmo que deseo reprocesar esta nómina dejando constancia en el registro de auditoría.
+              </span>
+            </label>
+          )}
+        </section>
       )}
 
       {/* VISTA DEL ADMINISTRADOR (MANTENEDOR MASIVO) */}

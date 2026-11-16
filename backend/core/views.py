@@ -22,7 +22,11 @@ from .serializers import (
     UserManagementSerializer,
 )
 from .services.api_errors import UploadValidationError
-from .services.audit_service import build_audit_csv, list_audit_logs
+from .services.audit_service import (
+    build_audit_csv,
+    build_audit_json,
+    list_audit_logs,
+)
 from .services.excel_reader import FileProcessingError, inspect_excel
 from .services.mapper import MapperValidationError
 from .services.master_person_importer import MasterImportError, import_master_people
@@ -142,9 +146,40 @@ class UploadHeadersView(APIView):
                 "INVALID_FILE", "Debe enviar un archivo en el campo file."
             )
         try:
-            info = inspect_excel(uploaded_file)
+            info = inspect_excel(uploaded_file, user=request.user)
         except FileProcessingError as exc:
             raise UploadValidationError("INVALID_FILE", str(exc)) from exc
+
+        dup_warn = info.get("duplicate_warning") or {}
+        if dup_warn.get("detected"):
+            prev_info = dup_warn.get("previous_upload") or {}
+            client_ip = (
+                request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
+                or request.META.get("REMOTE_ADDR")
+                or "127.0.0.1"
+            )
+            RegistroAuditoria.objects.create(
+                usuario=request.user if request.user.is_authenticated else None,
+                accion="DETECCION_ARCHIVO_DUPLICADO",
+                modulo="INGESTA",
+                resultado=RegistroAuditoria.Resultado.EXITOSO,
+                metadata={
+                    "ip": client_ip,
+                    "nombre_archivo": uploaded_file.name,
+                    "lote_previo_id": prev_info.get("lote_id"),
+                    "archivo_previo": prev_info.get("nombre_archivo"),
+                    "fecha_carga_previa": prev_info.get("fecha_carga"),
+                    "cargador_previo": prev_info.get("cargador_email"),
+                    "tipo_duplicidad": dup_warn.get("match_type"),
+                    "severidad_duplicidad": dup_warn.get("severity"),
+                    "titulo_alerta": dup_warn.get("title"),
+                    "mensaje_alerta": dup_warn.get("message"),
+                    "checks_duplicidad": dup_warn.get("checks"),
+                    "es_archivo_duplicado": True,
+                    "file_fingerprint": info.get("file_fingerprint"),
+                },
+            )
+
         return Response(
             {"data": info},
             status=status.HTTP_200_OK,
@@ -397,6 +432,12 @@ class AuditLogListView(APIView):
             "modulo": (
                 request.query_params.get("modulo") or request.query_params.get("module")
             ),
+            "accion": (
+                request.query_params.get("accion") or request.query_params.get("action")
+            ),
+            "rol": (
+                request.query_params.get("rol") or request.query_params.get("role")
+            ),
             "resultado": (
                 request.query_params.get("resultado")
                 or request.query_params.get("status")
@@ -409,32 +450,70 @@ class AuditLogListView(APIView):
                 request.query_params.get("to")
                 or request.query_params.get("fecha_hasta")
             ),
+            "ids": request.query_params.get("ids"),
             "page": request.query_params.get("page", 1),
             "page_size": request.query_params.get("page_size", 25),
         }
-        is_csv = (
-            request.query_params.get("format") == "csv"
-            or request.query_params.get("export") == "csv"
+        export_format = (
+            (
+                request.query_params.get("export")
+                or request.query_params.get("format")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        selected_cols = request.query_params.get("cols") or request.query_params.get(
+            "columns"
         )
 
-        if is_csv:
+        if export_format in ("csv", "json"):
             filters["page"] = 1
             filters["page_size"] = 5000
+            filters["_export_mode"] = True
             data = list_audit_logs(filters)
             serialized = AuditLogSerializer(data["results"], many=True).data
-            csv_content = build_audit_csv(serialized)
+
+            applied_filters = {
+                k: v
+                for k, v in filters.items()
+                if v and k not in ("page", "page_size", "_export_mode")
+            }
+            export_meta = {
+                "total_exportados": len(serialized),
+                "formato": "JSON" if export_format == "json" else "CSV",
+                "filtros_aplicados": applied_filters,
+            }
+            if selected_cols:
+                cols_list = [
+                    c.strip() for c in str(selected_cols).split(",") if c.strip()
+                ]
+                export_meta["columnas_incluidas"] = cols_list
+                export_meta["columnas_incluidas_count"] = len(cols_list)
 
             RegistroAuditoria.objects.create(
                 usuario=request.user if request.user.is_authenticated else None,
                 accion="EXPORTAR_AUDITORIA",
                 modulo="AUDITORIA",
                 resultado=RegistroAuditoria.Resultado.EXITOSO,
-                metadata={
-                    "total_exportados": len(serialized),
-                    "formato": "CSV",
-                },
+                metadata=export_meta,
             )
 
+            if export_format == "json":
+                json_content = build_audit_json(
+                    serialized,
+                    selected_columns=selected_cols,
+                    filters_applied=applied_filters,
+                )
+                response = HttpResponse(
+                    json_content, content_type="application/json; charset=utf-8"
+                )
+                response["Content-Disposition"] = (
+                    'attachment; filename="pistas_auditoria.json"'
+                )
+                return response
+
+            csv_content = build_audit_csv(serialized, selected_columns=selected_cols)
             response = HttpResponse(csv_content, content_type="text/csv; charset=utf-8")
             response["Content-Disposition"] = (
                 'attachment; filename="pistas_auditoria.csv"'

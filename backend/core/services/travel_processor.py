@@ -12,6 +12,8 @@ from core.services.encryption import encrypt_pii
 from core.services.excel_reader import (
     FileProcessingError,
     classify_flight_date,
+    compute_excel_fingerprint,
+    evaluate_duplicate_upload,
     read_rows,
 )
 from core.services.identity_matcher import find_matching_person
@@ -66,6 +68,9 @@ def process_travel_file(uploaded_file, mapping, user):
         )
     except (FileProcessingError, MapperValidationError):
         raise
+
+    file_fingerprint = compute_excel_fingerprint(uploaded_file, dataframe=dataframe)
+    duplicate_warning = evaluate_duplicate_upload(file_fingerprint, user=user)
 
     errors = []
     processed = 0
@@ -229,6 +234,8 @@ def process_travel_file(uploaded_file, mapping, user):
             "campos_pii_cifrados_fernet": processed * 2,
             "columnas_dinamicas_jsonb": dynamic_cols,
             "ejemplo_token_cifrado": sample_token or "gAAAAAB...",
+            "file_fingerprint": file_fingerprint,
+            "duplicate_warning": duplicate_warning,
         }
 
         batch.filas_procesadas = processed
@@ -249,6 +256,7 @@ def process_travel_file(uploaded_file, mapping, user):
                 "fecha_termino",
             )
         )
+        prev_info = duplicate_warning.get("previous_upload") or {}
         RegistroAuditoria.objects.create(
             usuario=user,
             accion="PROCESAR_CARGA_VIAJES",
@@ -256,11 +264,42 @@ def process_travel_file(uploaded_file, mapping, user):
             resultado=RegistroAuditoria.Resultado.EXITOSO,
             metadata={
                 "lote_id": str(batch.id),
+                "nombre_archivo": uploaded_file.name,
                 "total_procesados": processed,
                 "total_errores": len(errors),
+                "es_archivo_duplicado": bool(duplicate_warning.get("detected")),
+                "tipo_duplicidad": duplicate_warning.get("match_type", "NONE"),
+                "lote_previo_id": prev_info.get("lote_id"),
+                "archivo_previo": prev_info.get("nombre_archivo"),
+                "file_fingerprint": file_fingerprint,
+                "duplicate_warning": duplicate_warning,
                 "pipeline_trace": pipeline_trace,
             },
         )
+        if duplicate_warning.get("detected"):
+            RegistroAuditoria.objects.create(
+                usuario=user,
+                accion="RECARGA_ARCHIVO_DUPLICADO",
+                modulo="INGESTA",
+                resultado=RegistroAuditoria.Resultado.EXITOSO,
+                metadata={
+                    "lote_id": str(batch.id),
+                    "nombre_archivo": uploaded_file.name,
+                    "lote_previo_id": prev_info.get("lote_id"),
+                    "archivo_previo": prev_info.get("nombre_archivo"),
+                    "fecha_carga_previa": prev_info.get("fecha_carga"),
+                    "cargador_previo": prev_info.get("cargador_email"),
+                    "tipo_duplicidad": duplicate_warning.get("match_type"),
+                    "severidad_duplicidad": duplicate_warning.get("severity"),
+                    "titulo_alerta": duplicate_warning.get("title"),
+                    "mensaje_alerta": duplicate_warning.get("message"),
+                    "checks_duplicidad": duplicate_warning.get("checks"),
+                    "total_procesados": processed,
+                    "total_errores": len(errors),
+                    "es_archivo_duplicado": True,
+                    "file_fingerprint": file_fingerprint,
+                },
+            )
 
     return {
         "lote_id": str(batch.id),
@@ -269,4 +308,6 @@ def process_travel_file(uploaded_file, mapping, user):
         "total_errores": len(errors),
         "detalle_errores": errors,
         "pipeline_trace": pipeline_trace,
+        "file_fingerprint": file_fingerprint,
+        "duplicate_warning": duplicate_warning,
     }

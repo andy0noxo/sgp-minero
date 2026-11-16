@@ -21,11 +21,15 @@ RESERVED_PAYLOAD_KEYS = {
 }
 
 
-def _batch_summary(batch):
+def _batch_summary(batch, audit_meta=None):
     total = batch.total_filas or 0
     procesadas = batch.filas_procesadas or 0
     rechazadas = batch.filas_rechazadas or 0
     tasa_aprobacion = round((procesadas / total) * 100, 1) if total > 0 else 0.0
+    meta = audit_meta if isinstance(audit_meta, dict) else {}
+    dup_warn = meta.get("duplicate_warning") or (
+        (meta.get("pipeline_trace") or {}).get("duplicate_warning")
+    )
     return {
         "id": str(batch.id),
         "nombre_archivo_origen": batch.nombre_archivo_origen,
@@ -38,6 +42,12 @@ def _batch_summary(batch):
         "fecha_termino": (
             batch.fecha_termino.isoformat() if batch.fecha_termino else None
         ),
+        "es_archivo_duplicado": bool(
+            meta.get("es_archivo_duplicado") or (dup_warn and dup_warn.get("detected"))
+        ),
+        "tipo_duplicidad": meta.get("tipo_duplicidad")
+        or (dup_warn.get("match_type") if isinstance(dup_warn, dict) else "NONE"),
+        "duplicate_warning": dup_warn,
     }
 
 
@@ -54,8 +64,23 @@ def get_upload_history(user, page=1, page_size=25):
     except EmptyPage:
         current_page = paginator.page(paginator.num_pages or 1)
 
+    batch_ids = [str(batch.id) for batch in current_page.object_list]
+    audit_by_lote = {}
+    if batch_ids:
+        for ev in RegistroAuditoria.objects.filter(
+            usuario=user,
+            accion="PROCESAR_CARGA_VIAJES",
+            metadata__lote_id__in=batch_ids,
+        ).order_by("-creado_en"):
+            lid = str((ev.metadata or {}).get("lote_id", ""))
+            if lid and lid not in audit_by_lote:
+                audit_by_lote[lid] = ev.metadata or {}
+
     return {
-        "results": [_batch_summary(batch) for batch in current_page.object_list],
+        "results": [
+            _batch_summary(batch, audit_by_lote.get(str(batch.id)))
+            for batch in current_page.object_list
+        ],
         "pagination": {
             "page": current_page.number,
             "page_size": paginator.per_page,
@@ -170,11 +195,12 @@ def get_upload_detail(user, batch_id):
         .order_by("-creado_en")
         .first()
     )
-    stored_trace = (
-        audit_event.metadata.get("pipeline_trace")
+    audit_meta = (
+        audit_event.metadata
         if audit_event and isinstance(audit_event.metadata, dict)
-        else None
+        else {}
     )
+    stored_trace = audit_meta.get("pipeline_trace")
     if stored_trace:
         pipeline_trace = stored_trace
         if not dynamic_cols and stored_trace.get("columnas_dinamicas_jsonb"):
@@ -259,6 +285,17 @@ def get_upload_detail(user, batch_id):
         )
     )
 
+    dup_warn = audit_meta.get("duplicate_warning") or (
+        (pipeline_trace or {}).get("duplicate_warning")
+    )
+    data["es_archivo_duplicado"] = bool(
+        audit_meta.get("es_archivo_duplicado")
+        or (dup_warn and dup_warn.get("detected"))
+    )
+    data["tipo_duplicidad"] = audit_meta.get("tipo_duplicidad") or (
+        dup_warn.get("match_type") if isinstance(dup_warn, dict) else "NONE"
+    )
+    data["duplicate_warning"] = dup_warn
     data["registros_aprobados"] = registros_aprobados
     data["columnas_dinamicas"] = dynamic_cols
     data["pipeline_trace"] = pipeline_trace

@@ -308,7 +308,17 @@ export default function UploadsHistoryView() {
                               📊
                             </span>
                             <div>
-                              <p className="font-bold text-white">{batch.nombre_archivo_origen}</p>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="font-bold text-white">{batch.nombre_archivo_origen}</p>
+                                {batch.es_archivo_duplicado && (
+                                  <span
+                                    title={batch.duplicate_warning?.message || 'Re-subida de archivo previamente registrado'}
+                                    className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                                  >
+                                    ⚠️ RE-CARGA / DUPLICADO
+                                  </span>
+                                )}
+                              </div>
                               <p className="text-[10px] font-mono text-slate-500">
                                 Lote #{String(batch.id).slice(0, 8)}
                               </p>
