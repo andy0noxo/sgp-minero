@@ -357,16 +357,16 @@ python manage.py migrate --noinput
 python manage.py check --deploy
 ```
 
-El script `backend/production_entrypoint.sh` automatiza este proceso en Render/producción antes de arrancar Gunicorn.
+El script `backend/production_entrypoint.sh` automatiza este proceso en Render/producción ejecutando `collectstatic`, `migrate`, `python manage.py ensure_roles` (creación idempotente de los 3 roles sin sembrar datos demo) antes de iniciar Gunicorn (`--workers 1 --threads 4 --timeout 120`). Además, `UsuarioManager.create_superuser` asigna automáticamente el rol `Administrador` cuando se crea el primer superusuario productivo sin especificar rol.
 
 ## Cobertura de QA
 
-La suite automatizada cuenta con **77 pruebas** distribuidas en 8 módulos
+La suite automatizada cuenta con **82 pruebas** distribuidas en 8 módulos
 (`core/tests.py`, `core/services/tests.py`, `core/services/api_tests.py`,
 `core/services/tests_master_import.py`, `core/services/tests_dashboard.py`,
 `core/services/tests_user_management.py`, `core/services/tests_audit.py` y
 `core/services/tests_stress.py`) ejecutadas automáticamente en GitHub Actions
-(`.github/workflows/ci.yml`) y documentadas en el Plan Maestro de Pruebas (Plan Maestro de Pruebas: `Fase 2/Evidencias Proyecto/plan de prueba.docx`), cubriendo:
+(`.github/workflows/ci.yml`) y documentadas en el Plan Maestro de Pruebas (`Fase 2/Evidencias Proyecto/plan de prueba.docx`), cubriendo:
 
 - Autenticación JWT, login por correo o RUT en múltiples formatos, renovación
   (`POST /api/v1/auth/refresh/`) y cierre de sesión por cookie `HttpOnly`,
@@ -414,11 +414,12 @@ La suite automatizada cuenta con **77 pruebas** distribuidas en 8 módulos
 - Consulta y exportación de bitácora de auditoría operativa (`US-17 / SGP-29`),
   exportación CSV UTF-8 BOM y trazabilidad de eventos inmutable
   (`core/services/tests_audit.py`).
+- Detección multidimensional de archivos Excel duplicados/renombrados (5 dimensiones + SHA-256), trazas `DETECCION_ARCHIVO_DUPLICADO` y `RECARGA_ARCHIVO_DUPLICADO`, PII cifrada con Fernet en `LoteCarga.detalle_errores` descifrada únicamente en RAM para el dueño, edición previa (`row_edits`), reprocesamiento de filas corregidas (`/api/v1/uploads/process-corrections/`, `REPROCESAR_FILAS_CORREGIDAS`), comandos de producción (`ensure_roles`, `create_superuser`), borrado de cookie cross-domain (`SameSite=None`) y exportación forense personalizada (`cols`, `export=json`, `EXPORTAR_AUDITORIA`).
 - Benchmark de estrés con 5.000 filas en **2,52 segundos** (~1.980 filas/s)
   y auditoría SQL en PostgreSQL certificando tokens Fernet y cero PII en plano
   (`US-14 / SGP-26`, `core/services/tests_stress.py`).
 
-La suite completa consta de **77 pruebas automatizadas** que se ejecutan
+La suite completa consta de **82 pruebas automatizadas** que se ejecutan
 íntegramente en verde (`100% pass`).
 
 Para ejecutar todos los archivos de pruebas descubiertos por pytest:

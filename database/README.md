@@ -20,11 +20,13 @@ La carpeta `database` se conserva como frontera de infraestructura para:
 - describir el modelo físico híbrido (relacional + documental `JSONB`);
 - centralizar instrucciones de respaldo, restauración o verificación operativa.
 
-La inicialización de roles y usuarios demo pertenece al backend y se ejecuta
-mediante `seed_demo_data` cuando `SEED_DEMO_DATA=True` (solo permitido con
-`DJANGO_DEBUG=True`); no se deben crear usuarios ni credenciales desde scripts
-SQL. Los scripts operativos futuros no deben contener credenciales, datos reales
-ni definiciones de tablas que ya pertenezcan a las migraciones.
+La inicialización de roles en producción pertenece al comando `ensure_roles`
+ejecutado automáticamente por `backend/production_entrypoint.sh`, mientras que los
+usuarios y personas demo en desarrollo se crean mediante `seed_demo_data` cuando
+`SEED_DEMO_DATA=True` (solo permitido con `DJANGO_DEBUG=True`); no se deben
+crear usuarios ni credenciales desde scripts SQL. Los scripts operativos futuros
+no deben contener credenciales, datos reales ni definiciones de tablas que ya
+pertenezcan a las migraciones.
 
 ## Modelo de datos híbrido implementado (6 entidades)
 
@@ -37,9 +39,9 @@ relacional estricta con flexibilidad documental `JSONB`:
 | `Rol` | `core_rol` | `BigAutoField` | Catálogo paramétrico RBAC (`Administrador`, `Cargador`, `Consultor`). |
 | `Usuario` | `core_usuario` | `UUID` | Cuentas corporativas con `rut` único indexado, `email_corporativo` único, hash `Argon2`, `rol_id` (`PROTECT`) y campos anti-fuerza bruta (`failed_login_attempts`, `locked_until`). |
 | `Maestro_Personas` | `core_maestro_personas` | `UUID` | Nómina oficial de validación interna (`600` trabajadores únicos en el seed y en `00_Maestro_Personas_Administrador_600_trabajadores.xlsx`): `rut` único indexado, `nombre_completo`, **`faena`** (dimensión operacional obligatoria), `centro_costo` (imputación contable) y `estado_habilitacion` (`450 Habilitados` / `150 Inhabilitados`). |
-| `LoteCarga` | `lote_carga` | `UUID` | Cabecera transaccional de cada archivo procesado por un `Cargador` (`PROTECT`), totales de filas y `detalle_errores` (`JSONB` libre de PII). |
+| `LoteCarga` | `lote_carga` | `UUID` | Cabecera transaccional de cada archivo procesado por un `Cargador` (`PROTECT`), totales de filas y `detalle_errores` (`JSONB` con `rut_cifrado` y `nombre_cifrado` protegidos vía Fernet AES-128, cero PII en texto plano). |
 | `RegistroViaje` | `registro_viaje` | `UUID` | Entidad híbrida central asociada a `Usuario` y `LoteCarga` (`PROTECT`), con `fila_origen`, `estado_validacion`, índices compuestos `(fecha_procesamiento, estado_validacion)` y `(cargador, fecha_procesamiento)`, y columna **`payload_datos` (`JSONB`)** donde el RUT y el Nombre se guardan exclusivamente cifrados con `Fernet` (`AES-128-CBC + HMAC-SHA256`), acompañados de `faena`, `centro_costo` y `estado_habilitacion` inyectados desde `Maestro_Personas`, `fecha_vuelo` + `tipo_fecha_vuelo` (5 modalidades mineras), las 6 columnas variables logísticas (`origen`, `destino`, `aerolinea`, `turno`, `telefono_contacto`, `anotaciones`) y las columnas dinámicas adicionales del Excel. |
-| `RegistroAuditoria` | `registro_auditoria` | `UUID` | Bitácora inmutable de acciones críticas (`LOGIN_EXITOSO`, `LOGIN_FALLIDO`, `CUENTA_BLOQUEADA`, `LOGIN_BLOQUEADO`, `PROCESAR_CARGA_VIAJES`, `DETECCION_ARCHIVO_DUPLICADO`, `RECARGA_ARCHIVO_DUPLICADO`, `IMPORTAR_MAESTRO_PERSONAS`, `CREAR_USUARIO`, `ACTUALIZAR_USUARIO`, `EXPORTAR_AUDITORIA`) con `usuario_id` (`PROTECT`, `null=True`) y `metadata` en `JSONB` sin PII. |
+| `RegistroAuditoria` | `registro_auditoria` | `UUID` | Bitácora inmutable de acciones críticas (`LOGIN_EXITOSO`, `LOGIN_FALLIDO`, `CUENTA_BLOQUEADA`, `LOGIN_BLOQUEADO`, `PROCESAR_CARGA_VIAJES`, `DETECCION_ARCHIVO_DUPLICADO`, `RECARGA_ARCHIVO_DUPLICADO`, `REPROCESAR_FILAS_CORREGIDAS`, `IMPORTAR_MAESTRO_PERSONAS`, `CREAR_USUARIO`, `ACTUALIZAR_USUARIO`, `EXPORTAR_AUDITORIA`) con `usuario_id` (`PROTECT`, `null=True`) y `metadata` en `JSONB` sin PII. |
 
 El diagrama gráfico actualizado del modelo relacional híbrido de 6 entidades se encuentra disponible en el documento de diseño técnico (`Fase 2/Evidencias Proyecto/DOCUMENTACIÓN ÁGIL - FASE 1_ SGP-MINERO.docx`, Sección Diagramas de Arquitectura y Base de Datos).
 
