@@ -163,9 +163,9 @@ export default function DashboardView({ faena: propFaena }) {
         <label className="text-xs text-slate-400">Faena<select value={filters.faena} onChange={(e) => updateFilter('faena', e.target.value)} className="input-dark"><option value="">Todas</option><option value="Faena Cordillera">Faena Cordillera</option><option value="Faena Norte">Faena Norte</option><option value="Faena Central">Faena Central</option></select></label>
         <label className="text-xs text-slate-400">Centro de costo<input value={filters.centro_costo} onChange={(e) => updateFilter('centro_costo', e.target.value)} className="input-dark" /></label>
         <label className="text-xs text-slate-400">Estado<select value={filters.estado} onChange={(e) => updateFilter('estado', e.target.value)} className="input-dark"><option value="">Todos</option><option value="APROBADO">Aprobado</option><option value="RECHAZADO">Rechazado</option></select></label>
-        <div className="flex gap-2 items-end md:col-span-4">
-          <button onClick={() => loadRecords(filters)} className="px-4 py-2 bg-amber-600 text-white text-xs font-bold rounded-lg hover:bg-amber-500 transition-colors">Aplicar filtros</button>
-          <button onClick={() => exportCsv(result.results)} disabled={!result.results.length} className="px-4 py-2 bg-slate-800 text-white text-xs font-bold rounded-lg hover:bg-slate-700 transition-colors disabled:opacity-40">Exportar CSV</button>
+        <div className="flex flex-wrap gap-2 items-end md:col-span-4">
+          <button onClick={() => loadRecords(filters)} className="px-4 py-2 bg-amber-600 text-white keep-white text-xs font-bold rounded-lg hover:bg-amber-500 transition-colors cursor-pointer">Aplicar filtros</button>
+          <button onClick={() => exportCsv(result.results)} disabled={!result.results.length} className="px-4 py-2 bg-slate-800 text-white text-xs font-bold rounded-lg hover:bg-slate-700 transition-colors disabled:opacity-40 cursor-pointer">Exportar CSV</button>
         </div>
       </div>
       {error && <p className="p-3 bg-rose-950/40 border border-rose-900 rounded-lg text-xs text-rose-300">{error}</p>}
@@ -239,12 +239,12 @@ export default function DashboardView({ faena: propFaena }) {
           </div>
         )}
       </div>
-      <div className="flex justify-between items-center text-xs text-slate-400 pt-2">
+      <div className="flex flex-wrap justify-between items-center gap-3 text-xs text-slate-400 pt-2">
         <span>Total: <strong className="text-slate-200">{result.pagination.total || 0}</strong> registros</span>
         <div className="flex items-center space-x-3">
-          <button disabled={filters.page <= 1} onClick={() => { const next = { ...filters, page: filters.page - 1 }; setFilters(next); loadRecords(next); }} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-colors disabled:opacity-40">Anterior</button>
+          <button disabled={filters.page <= 1} onClick={() => { const next = { ...filters, page: filters.page - 1 }; setFilters(next); loadRecords(next); }} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-colors disabled:opacity-40 cursor-pointer">Anterior</button>
           <span className="font-medium text-slate-300">Página {filters.page} de {result.pagination.pages || 1}</span>
-          <button disabled={filters.page >= (result.pagination.pages || 1)} onClick={() => { const next = { ...filters, page: filters.page + 1 }; setFilters(next); loadRecords(next); }} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-colors disabled:opacity-40">Siguiente</button>
+          <button disabled={filters.page >= (result.pagination.pages || 1)} onClick={() => { const next = { ...filters, page: filters.page + 1 }; setFilters(next); loadRecords(next); }} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded transition-colors disabled:opacity-40 cursor-pointer">Siguiente</button>
         </div>
       </div>
     </section>

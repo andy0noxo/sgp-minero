@@ -207,7 +207,7 @@ const UsersView = () => {
       {toast && (
         <aside
           role="alert"
-          className={`fixed top-6 right-6 z-50 bg-slate-900 border rounded-xl shadow-2xl p-4 flex items-start gap-3 max-w-sm transition-all ${
+          className={`fixed top-4 left-4 right-4 sm:left-auto sm:top-6 sm:right-6 sm:max-w-sm z-50 bg-slate-900 border rounded-xl shadow-2xl p-4 flex items-start gap-3 transition-all ${
             toast.type === 'error'
               ? 'border-l-4 border-rose-500 border-rose-500/30 text-rose-200'
               : 'border-l-4 border-emerald-500 border-emerald-500/30 text-emerald-200'
@@ -296,7 +296,7 @@ const UsersView = () => {
             className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-amber-500"
           />
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <span className="text-xs text-slate-400">Rol:</span>
           {[
             { id: 'all', label: 'Todos' },
@@ -427,8 +427,8 @@ const UsersView = () => {
 
       {/* Modal para Crear Usuario */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             <h3 className="text-base font-bold text-white mb-1">Registrar Nuevo Usuario</h3>
             <p className="text-xs text-slate-400 mb-4">
               Crea una cuenta corporativa bajo política de privilegios mínimos y hashing criptográfico Argon2.
@@ -445,7 +445,7 @@ const UsersView = () => {
                   className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-300">RUT (Módulo 11)</label>
                   <input
@@ -481,7 +481,7 @@ const UsersView = () => {
                   className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-300">Faena Asignada</label>
                   <select
@@ -531,8 +531,8 @@ const UsersView = () => {
 
       {/* Modal para Editar Usuario */}
       {editingUser && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 max-w-md w-full shadow-2xl">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl">
             <h3 className="text-base font-bold text-white mb-1">Editar Usuario</h3>
             <p className="text-xs text-slate-400 mb-4">
               Modifica rol, faena o restablece la clave para <span className="text-amber-400 font-mono">{editingUser.rut}</span>.
@@ -548,7 +548,7 @@ const UsersView = () => {
                   className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[11px] font-semibold text-slate-300">Rol Asignado</label>
                   <select

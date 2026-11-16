@@ -7,3 +7,183 @@
     @apply mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none;
   }
 }
+
+/* ==========================================================================
+   Modo Claro Global (html.theme-light)
+   Preserva legibilidad de botones sólidos de acción y alto contraste en datos.
+   ========================================================================== */
+html.theme-light,
+html.theme-light body {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+/* Superficies principales */
+html.theme-light .bg-slate-950,
+html.theme-light .bg-slate-950\/40,
+html.theme-light .bg-slate-950\/60,
+html.theme-light .bg-slate-950\/80 {
+  background-color: #f1f5f9 !important;
+}
+
+html.theme-light .bg-slate-900,
+html.theme-light .bg-slate-900\/20,
+html.theme-light .bg-slate-900\/30,
+html.theme-light .bg-slate-900\/40,
+html.theme-light .bg-slate-900\/50,
+html.theme-light .bg-slate-900\/60,
+html.theme-light .bg-slate-900\/70,
+html.theme-light .bg-slate-900\/80,
+html.theme-light .bg-slate-900\/95 {
+  background-color: #ffffff !important;
+}
+
+html.theme-light .bg-slate-800,
+html.theme-light .bg-slate-800\/80,
+html.theme-light .bg-slate-800\/60 {
+  background-color: #e2e8f0 !important;
+}
+
+html.theme-light .hover\:bg-slate-900:hover,
+html.theme-light .hover\:bg-slate-800\/60:hover,
+html.theme-light .hover\:bg-slate-800\/40:hover,
+html.theme-light .hover\:bg-slate-800\/30:hover,
+html.theme-light .hover\:bg-slate-800:hover {
+  background-color: #e2e8f0 !important;
+}
+
+html.theme-light .hover\:bg-slate-700:hover {
+  background-color: #cbd5e1 !important;
+}
+
+/* Fondos semánticos suaves */
+html.theme-light .bg-emerald-950\/20,
+html.theme-light .bg-emerald-950\/30,
+html.theme-light .bg-emerald-950\/15,
+html.theme-light .bg-emerald-500\/10,
+html.theme-light .bg-emerald-500\/15 {
+  background-color: #ecfdf5 !important;
+}
+
+html.theme-light .bg-amber-950\/20,
+html.theme-light .bg-amber-950\/25,
+html.theme-light .bg-amber-500\/10,
+html.theme-light .bg-amber-500\/15,
+html.theme-light .bg-amber-500\/20,
+html.theme-light .bg-amber-600\/15 {
+  background-color: #fffbeb !important;
+}
+
+html.theme-light .bg-rose-950\/10,
+html.theme-light .bg-rose-950\/15,
+html.theme-light .bg-rose-950\/20,
+html.theme-light .bg-rose-950\/35,
+html.theme-light .bg-rose-950\/40,
+html.theme-light .bg-rose-500\/10,
+html.theme-light .bg-rose-500\/15,
+html.theme-light .bg-rose-500\/20 {
+  background-color: #fff1f2 !important;
+}
+
+html.theme-light .bg-sky-500\/10,
+html.theme-light .bg-blue-500\/10 {
+  background-color: #eff6ff !important;
+}
+
+/* Bordes */
+html.theme-light .border-slate-800,
+html.theme-light .border-slate-800\/80,
+html.theme-light .border-slate-800\/60 {
+  border-color: #cbd5e1 !important;
+}
+
+html.theme-light .border-slate-700 {
+  border-color: #94a3b8 !important;
+}
+
+html.theme-light .divide-slate-800 > :not([hidden]) ~ :not([hidden]),
+html.theme-light .divide-slate-800\/60 > :not([hidden]) ~ :not([hidden]),
+html.theme-light .divide-slate-800\/50 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+
+/* Textos neutros: respetar siempre botones o badges de color sólido */
+html.theme-light .text-white:not(.keep-white):not(.bg-amber-600):not(.bg-amber-500):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-blue-600):not(.bg-sky-600):not(.bg-indigo-600) {
+  color: #0f172a !important;
+}
+
+html.theme-light .text-slate-100,
+html.theme-light .text-slate-200 {
+  color: #1e293b !important;
+}
+
+html.theme-light .text-slate-300:not(.bg-amber-600):not(.bg-rose-600):not(.bg-emerald-600) {
+  color: #334155 !important;
+}
+
+html.theme-light .text-slate-400 {
+  color: #475569 !important;
+}
+
+html.theme-light .text-slate-500,
+html.theme-light .text-slate-600 {
+  color: #64748b !important;
+}
+
+html.theme-light .hover\:text-white:hover:not(.bg-amber-600):not(.bg-rose-600):not(.bg-emerald-600) {
+  color: #0f172a !important;
+}
+
+html.theme-light .hover\:text-slate-200:hover {
+  color: #0f172a !important;
+}
+
+/* Textos semánticos con alto contraste sobre blanco/claro */
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400,
+html.theme-light .text-emerald-500 {
+  color: #047857 !important;
+}
+
+html.theme-light .text-amber-200,
+html.theme-light .text-amber-200\/90,
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html.theme-light .text-sky-300,
+html.theme-light .text-sky-400 {
+  color: #0369a1 !important;
+}
+
+html.theme-light .text-blue-400 {
+  color: #1d4ed8 !important;
+}
+
+html.theme-light .text-rose-200,
+html.theme-light .text-rose-200\/90,
+html.theme-light .text-rose-300,
+html.theme-light .text-rose-400 {
+  color: #be123c !important;
+}
+
+/* Inputs, selects y placeholders en modo claro */
+html.theme-light .input-dark,
+html.theme-light input:not([type='checkbox']):not([type='radio']),
+html.theme-light select,
+html.theme-light textarea {
+  background-color: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+html.theme-light input::placeholder,
+html.theme-light textarea::placeholder {
+  color: #94a3b8;
+}
+
+html.theme-light option {
+  background-color: #ffffff;
+  color: #0f172a;
+}

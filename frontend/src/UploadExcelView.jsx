@@ -757,7 +757,7 @@ export default function UploadExcelView({ role }) {
       {toast && (
         <aside
           role="alert"
-          className={`fixed top-6 right-6 z-50 bg-slate-900 border-l-4 rounded-xl shadow-2xl p-4 flex items-start gap-3 max-w-md animate-in fade-in slide-in-from-top-2 ${
+          className={`fixed top-4 left-4 right-4 sm:left-auto sm:top-6 sm:right-6 sm:max-w-md z-50 bg-slate-900 border-l-4 rounded-xl shadow-2xl p-4 flex items-start gap-3 animate-in fade-in slide-in-from-top-2 ${
             toast.type === 'warning'
               ? 'border-amber-500 border border-amber-500/40'
               : 'border-rose-500 border border-rose-500/30'
@@ -1193,7 +1193,7 @@ export default function UploadExcelView({ role }) {
               {/* Ficha técnica de inspección */}
               {fileSummary ? (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="p-3 bg-slate-950/60 border border-slate-800/80 rounded-lg">
                       <p className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">Total Filas</p>
                       <p className="text-xl font-black text-amber-400 mt-0.5">{fileSummary.total_rows}</p>
@@ -1628,7 +1628,7 @@ export default function UploadExcelView({ role }) {
             </div>
 
             {/* Navegación Paso 2 */}
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setCurrentStep(1)}
@@ -1943,7 +1943,7 @@ export default function UploadExcelView({ role }) {
             </div>
 
             {/* Navegación Paso 3 */}
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setCurrentStep(2)}
@@ -2425,7 +2425,7 @@ export default function UploadExcelView({ role }) {
             )}
           </div>
 
-          <div className="flex justify-between items-center text-xs text-slate-400 pt-2">
+          <div className="flex flex-wrap justify-between items-center gap-3 text-xs text-slate-400 pt-2">
             <span>
               Total de registros: <strong className="text-slate-200">{masterData.pagination.total}</strong>
             </span>

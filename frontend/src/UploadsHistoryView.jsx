@@ -556,7 +556,7 @@ export default function UploadsHistoryView() {
       </div>
 
       {/* PAGINACIÓN DE LOTES */}
-      <div className="flex justify-between items-center text-xs text-slate-400">
+      <div className="flex flex-wrap justify-between items-center gap-3 text-xs text-slate-400">
         <span>{result.pagination.total || 0} cargas en total</span>
         <div className="space-x-2">
           <button
@@ -1133,7 +1133,7 @@ export default function UploadsHistoryView() {
 
             {/* Paginación de la tabla de registros del lote */}
             {filteredRows.length > ROWS_PER_PAGE && (
-              <div className="flex justify-between items-center text-xs text-slate-400 pt-1">
+              <div className="flex flex-wrap justify-between items-center gap-3 text-xs text-slate-400 pt-1">
                 <span>
                   Página {rowPage} de {totalRowPages} ({filteredRows.length} filas)
                 </span>

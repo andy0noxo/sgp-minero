@@ -365,7 +365,7 @@ const AuditView = () => {
       {toast && (
         <aside
           role="alert"
-          className={`fixed top-6 right-6 z-50 bg-slate-900 border rounded-xl shadow-2xl p-4 flex items-start gap-3 max-w-sm transition-all ${
+          className={`fixed top-4 left-4 right-4 sm:left-auto sm:top-6 sm:right-6 sm:max-w-sm z-50 bg-slate-900 border rounded-xl shadow-2xl p-4 flex items-start gap-3 transition-all ${
             toast.type === 'error'
               ? 'border-l-4 border-rose-500 border-rose-500/30 text-rose-200'
               : 'border-l-4 border-emerald-500 border-emerald-500/30 text-emerald-200'
@@ -1308,7 +1308,7 @@ const AuditView = () => {
 
         {/* Paginación */}
         {pagination.pages > 1 && (
-          <div className="p-3 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <div className="p-3 bg-slate-950/80 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span>
               Mostrando {logs.length} de {pagination.total} eventos registrados
             </span>
