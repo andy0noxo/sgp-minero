@@ -22,6 +22,7 @@ env = environ.Env(
     DEBUG=(bool, False),
     DJANGO_ALLOWED_HOSTS=(list, []),
     CORS_ALLOWED_ORIGINS=(list, []),
+    CSRF_TRUSTED_ORIGINS=(list, []),
     DJANGO_COOKIE_SECURE=(bool, False),
     REFRESH_TOKEN_COOKIE_SAMESITE=(str, "Strict"),
 )
@@ -65,7 +66,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = require_env_secret("DJANGO_SECRET_KEY", alias_key="SECRET_KEY")
 DEBUG = env.bool("DJANGO_DEBUG", default=env.bool("DEBUG", default=False))
-ALLOWED_HOSTS = env("DJANGO_ALLOWED_HOSTS")
+ALLOWED_HOSTS = list(env("DJANGO_ALLOWED_HOSTS"))
+_RENDER_HOSTNAME = str(env("RENDER_EXTERNAL_HOSTNAME", default="") or "").strip()
+if _RENDER_HOSTNAME and _RENDER_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(_RENDER_HOSTNAME)
 AES_SECRET_KEY = require_env_secret(
     "AES_SECRET_KEY",
     alias_key="AES_ENCRYPTION_KEY",
@@ -225,6 +229,7 @@ SIMPLE_JWT = {
 
 CORS_ALLOWED_ORIGINS = env("CORS_ALLOWED_ORIGINS")
 CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS = list(env("CSRF_TRUSTED_ORIGINS"))
 SESSION_COOKIE_SECURE = env("DJANGO_COOKIE_SECURE")
 CSRF_COOKIE_SECURE = env("DJANGO_COOKIE_SECURE")
 REFRESH_TOKEN_COOKIE_SAMESITE = env("REFRESH_TOKEN_COOKIE_SAMESITE")
@@ -239,6 +244,20 @@ if not DEBUG:
         )
     if not env("DJANGO_COOKIE_SECURE"):
         raise ValueError("DJANGO_COOKIE_SECURE debe ser True en producción.")
+
+    if not CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS = list(
+            dict.fromkeys(
+                [
+                    *CORS_ALLOWED_ORIGINS,
+                    *[
+                        f"https://{host}"
+                        for host in ALLOWED_HOSTS
+                        if host and host != "*" and not host.startswith(".")
+                    ],
+                ]
+            )
+        )
 
     SECURE_SSL_REDIRECT = True
     SECURE_HSTS_SECONDS = 31536000

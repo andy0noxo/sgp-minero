@@ -105,6 +105,7 @@ class LogoutView(APIView):
         response.delete_cookie(
             settings.REFRESH_TOKEN_COOKIE_NAME,
             path=settings.REFRESH_TOKEN_COOKIE_PATH,
+            samesite=settings.REFRESH_TOKEN_COOKIE_SAMESITE,
         )
         return response
 

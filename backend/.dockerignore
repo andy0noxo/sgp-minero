@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+staticfiles/
+media/
+.env
+.env.*
+*.sqlite3
+nomina_stress_*.xlsx
+

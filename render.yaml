@@ -30,3 +30,5 @@ services:
         value: "5"
       - key: SEED_DEMO_DATA
         value: "False"
+      - key: SEED_DEMO_MASTER_DATA
+        value: "False"

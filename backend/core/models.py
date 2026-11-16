@@ -42,6 +42,16 @@ class UsuarioManager(BaseUserManager):
             raise ValueError("El superusuario debe tener is_staff=True.")
         if extra_fields.get("is_superuser") is not True:
             raise ValueError("El superusuario debe tener is_superuser=True.")
+        if extra_fields.get("rol") is None:
+            admin_role, _ = Rol.objects.get_or_create(
+                nombre_rol="Administrador",
+                defaults={
+                    "descripcion": (
+                        "Administración y mantenimiento del maestro de personas"
+                    )
+                },
+            )
+            extra_fields["rol"] = admin_role
         return self.create_user(rut, email_corporativo, password, **extra_fields)
 
 

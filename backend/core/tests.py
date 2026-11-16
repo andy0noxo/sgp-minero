@@ -318,3 +318,29 @@ class HealthCheckAndDeploymentTests(TestCase):
         self.assertTrue(bool(settings.STATIC_ROOT))
         self.assertTrue(hasattr(settings, "STORAGES"))
         self.assertIn("staticfiles", settings.STORAGES)
+
+    @override_settings(DEBUG=False)
+    def test_ensure_roles_runs_idempotently_in_production(self):
+        call_command("ensure_roles")
+        call_command("ensure_roles")
+        self.assertEqual(
+            set(Rol.objects.values_list("nombre_rol", flat=True)),
+            {"Administrador", "Cargador", "Consultor"},
+        )
+
+    def test_create_superuser_assigns_administrador_role_by_default(self):
+        superuser = Usuario.objects.create_superuser(
+            rut="19000000-6",
+            email_corporativo="root@minera.cl",
+            password="super-secret-password",
+        )
+        self.assertIsNotNone(superuser.rol)
+        self.assertEqual(superuser.rol.nombre_rol, "Administrador")
+
+    @override_settings(REFRESH_TOKEN_COOKIE_SAMESITE="None")
+    def test_logout_deletes_refresh_cookie_preserving_samesite(self):
+        response = self.client.post("/api/v1/auth/logout/")
+        self.assertEqual(response.status_code, 200)
+        cookie = response.cookies.get(settings.REFRESH_TOKEN_COOKIE_NAME)
+        self.assertIsNotNone(cookie)
+        self.assertEqual(cookie["samesite"], "None")
