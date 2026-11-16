@@ -464,12 +464,20 @@ def inspect_excel(uploaded_file, user=None):
         column_samples[col] = samples
 
     preview_rows = []
-    for idx, (_, row) in enumerate(dataframe.head(15).iterrows()):
+    all_rows = []
+    max_editable_rows = 1000
+    for idx, (_, row) in enumerate(dataframe.iterrows()):
+        if idx >= max_editable_rows and len(preview_rows) >= 15:
+            break
         row_dict = {}
         for col in columns:
             val = row.get(col)
             row_dict[col] = format_cell_preview(val)
-        preview_rows.append({"fila": idx + 2, "data": row_dict})
+        row_entry = {"fila": idx + 2, "data": row_dict}
+        if idx < 15:
+            preview_rows.append(row_entry)
+        if idx < max_editable_rows:
+            all_rows.append(row_entry)
 
     fingerprint = compute_excel_fingerprint(uploaded_file, dataframe=dataframe)
     duplicate_warning = evaluate_duplicate_upload(fingerprint, user=user)
@@ -483,11 +491,13 @@ def inspect_excel(uploaded_file, user=None):
             "non_empty_rows": fingerprint["non_empty_rows"],
             "total_columns": len(columns),
             "content_hash_short": f"{fingerprint['content_hash'][:16]}...",
+            "all_rows_included": len(dataframe) <= max_editable_rows,
         },
         "file_fingerprint": fingerprint,
         "duplicate_warning": duplicate_warning,
         "column_samples": column_samples,
         "preview_rows": preview_rows,
+        "all_rows": all_rows,
     }
 
 

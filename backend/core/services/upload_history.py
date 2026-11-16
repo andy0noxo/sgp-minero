@@ -2,7 +2,9 @@ from django.core.paginator import EmptyPage, Paginator
 from django.db.models import Sum
 
 from core.models import LoteCarga, RegistroAuditoria
+from core.services.encryption import EncryptionConfigurationError, decrypt_pii
 from core.services.excel_reader import classify_flight_date
+from core.services.rut_validator import suggest_rut_correction
 
 RESERVED_PAYLOAD_KEYS = {
     "rut_cifrado",
@@ -110,13 +112,54 @@ def _clean_display_val(val):
     return val
 
 
+def _safe_decrypt_pii(token):
+    if not token:
+        return ""
+    try:
+        return decrypt_pii(token)
+    except EncryptionConfigurationError:
+        return "🔒 Dato cifrado"
+
+
+def _enrich_error_for_owner(err):
+    enriched = dict(err or {})
+    raw_rut = _safe_decrypt_pii(enriched.get("rut_cifrado")) or enriched.get(
+        "rut_ingresado", ""
+    )
+    raw_nombre = _safe_decrypt_pii(enriched.get("nombre_cifrado")) or enriched.get(
+        "nombre_ingresado", ""
+    )
+    code = enriched.get("code", "ERROR")
+    sugerencia_rut = enriched.get("sugerencia_rut")
+    if not sugerencia_rut and code == "INVALID_RUT" and raw_rut:
+        sugerencia_rut = suggest_rut_correction(raw_rut)
+
+    enriched["rut_ingresado"] = raw_rut or "—"
+    enriched["nombre_ingresado"] = raw_nombre or "—"
+    enriched["sugerencia_rut"] = sugerencia_rut
+    enriched.setdefault(
+        "campo_error",
+        (
+            "rut"
+            if code in ("INVALID_RUT", "PERSON_NOT_FOUND")
+            else (
+                "habilitacion"
+                if code == "PERSON_INACTIVE"
+                else ("nombre" if code == "IDENTITY_MISMATCH" else "rut_nombre")
+            )
+        ),
+    )
+    return enriched
+
+
 def get_upload_detail(user, batch_id):
     batch = LoteCarga.objects.filter(cargador=user, id=batch_id).first()
     if batch is None:
         return None
 
     data = _batch_summary(batch)
-    errors_list = batch.detalle_errores or []
+    raw_errors_list = batch.detalle_errores or []
+    errors_list = [_enrich_error_for_owner(err) for err in raw_errors_list]
     data["detalle_errores"] = errors_list
 
     approved_qs = list(batch.registros.all().order_by("fila_origen"))
@@ -254,6 +297,16 @@ def get_upload_detail(user, batch_id):
             }
         )
     for err in errors_list:
+        dyn = err.get("datos_dinamicos") or {}
+        if isinstance(dyn, dict):
+            for k in dyn.keys():
+                if k not in seen_cols:
+                    seen_cols.add(k)
+                    dynamic_cols.append(k)
+        fecha_err = _clean_display_val(err.get("fecha_vuelo")) or "—"
+        tipo_fecha_err = err.get("tipo_fecha_vuelo") or (
+            classify_flight_date(fecha_err)[1] if fecha_err != "—" else "No informada"
+        )
         filas_tabla.append(
             {
                 "fila": err.get("fila", 0),
@@ -263,17 +316,24 @@ def get_upload_detail(user, batch_id):
                 "estado_habilitacion": (
                     "Inhabilitado" if err.get("code") == "PERSON_INACTIVE" else "—"
                 ),
-                "fecha_vuelo": "—",
-                "tipo_fecha_vuelo": "—",
-                "origen": "—",
-                "destino": "—",
-                "aerolinea": "—",
-                "turno": "—",
-                "telefono_contacto": "—",
-                "anotaciones": "—",
+                "fecha_vuelo": fecha_err,
+                "tipo_fecha_vuelo": tipo_fecha_err,
+                "origen": _clean_display_val(err.get("origen")) or "—",
+                "destino": _clean_display_val(err.get("destino")) or "—",
+                "aerolinea": _clean_display_val(err.get("aerolinea")) or "—",
+                "turno": _clean_display_val(err.get("turno")) or "—",
+                "telefono_contacto": _clean_display_val(err.get("telefono_contacto"))
+                or "—",
+                "anotaciones": _clean_display_val(err.get("anotaciones")) or "—",
                 "rut_cifrado_preview": "No persistido",
                 "nombre_cifrado_preview": "No persistido",
-                "datos_dinamicos": {},
+                "rut_ingresado": err.get("rut_ingresado") or "—",
+                "nombre_ingresado": err.get("nombre_ingresado") or "—",
+                "sugerencia_rut": err.get("sugerencia_rut"),
+                "campo_error": err.get("campo_error"),
+                "corregido": bool(err.get("corregido")),
+                "lote_correccion_id": err.get("lote_correccion_id"),
+                "datos_dinamicos": dyn if isinstance(dyn, dict) else {},
                 "code": err.get("code", "ERROR"),
                 "message": err.get("message", "Fila rechazada en validación."),
             }

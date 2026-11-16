@@ -92,11 +92,25 @@ export function getUploadHeaders(file) {
   return request('/uploads/headers/', { method: 'POST', body: formData });
 }
 
-export function processUpload(file, mapping) {
+export function processUpload(file, mapping, rowEdits = null) {
   const formData = new FormData();
   formData.append('file', file);
   formData.append('mapping', JSON.stringify(mapping));
+  if (rowEdits && Object.keys(rowEdits).length > 0) {
+    formData.append('row_edits', JSON.stringify(rowEdits));
+  }
   return request('/uploads/process/', { method: 'POST', body: formData });
+}
+
+export function processUploadCorrections(rows, sourceBatchId = null) {
+  return request('/uploads/process-corrections/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      rows,
+      lote_origen_id: sourceBatchId,
+    }),
+  });
 }
 
 export function getUploadHistory(filters = {}) {

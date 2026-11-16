@@ -7,6 +7,7 @@ from .views import (
     LogoutView,
     RefreshTokenView,
     UploadHeadersView,
+    UploadProcessCorrectionsView,
     UploadProcessView,
     UploadHistoryView,
     UploadDetailView,
@@ -28,6 +29,11 @@ urlpatterns = [
     path("auth/me/", CurrentUserView.as_view(), name="current-user"),
     path("uploads/headers/", UploadHeadersView.as_view(), name="upload-headers"),
     path("uploads/process/", UploadProcessView.as_view(), name="upload-process"),
+    path(
+        "uploads/process-corrections/",
+        UploadProcessCorrectionsView.as_view(),
+        name="upload-process-corrections",
+    ),
     path("uploads/history/", UploadHistoryView.as_view(), name="upload-history"),
     path(
         "uploads/history/<uuid:batch_id>/",

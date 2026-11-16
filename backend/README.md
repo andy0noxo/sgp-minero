@@ -125,6 +125,7 @@ SEED_DEMO_DATA=False
 | `GET` | `/api/v1/auth/me/` | Autenticado |
 | `POST` | `/api/v1/uploads/headers/` | Cargador |
 | `POST` | `/api/v1/uploads/process/` | Cargador |
+| `POST` | `/api/v1/uploads/process-corrections/` | Cargador |
 | `GET` | `/api/v1/uploads/history/` | Cargador |
 | `GET` | `/api/v1/uploads/history/<lote_id>/` | Cargador propietario |
 | `POST` | `/api/v1/master-persons/import/` | Administrador |
@@ -161,9 +162,10 @@ El rol `Cargador` utiliza estos endpoints protegidos:
   - `file_fingerprint`: huella estructural y criptográfica `SHA-256` del archivo (`filename`, `total_columns`, `non_empty_rows`, `headers`, `headers_hash`, `rows_only_hash`, `content_hash`).
   - `duplicate_warning`: evaluación en 5 dimensiones frente al historial de cargas (`mismo_nombre_archivo`, `misma_cantidad_columnas`, `misma_cantidad_filas_utiles`, `mismos_encabezados`, `mismo_contenido_sha256`), clasificando coincidencias en `EXACT_DUPLICATE`, `CONTENT_DUPLICATE_RENAMED`, `SAME_NAME_AND_STRUCTURE_MODIFIED` o `SAME_FILENAME_ONLY`, y registrando automáticamente `DETECCION_ARCHIVO_DUPLICADO` en `RegistroAuditoria` cuando se detecta una coincidencia.
   - `column_samples`: diccionario con los primeros 3 valores representativos no vacíos por columna para asistir el emparejamiento visual.
-  - `preview_rows`: muestra paginada de hasta 15 filas útiles para la previsualización previa de la nómina en cliente sin persistir PII en BD.
-- `POST /api/v1/uploads/process/` con los campos multipart `file` y `mapping`.
-  El mapper exige `map_rut` y `map_nombre`, admite `map_fecha_vuelo` (con clasificación automática de los 5 formatos de fecha de vuelo mineros en `fecha_vuelo` y `tipo_fecha_vuelo`) y permite asignar las **6 columnas variables típicas de pasajes mineros** (`map_origen -> origen`, `map_destino -> destino`, `map_aerolinea -> aerolinea`, `map_turno -> turno`, `map_telefono -> telefono_contacto`, `map_anotaciones -> anotaciones`). Además, inyecta automáticamente desde `Maestro_Personas` los campos oficiales `faena`, `centro_costo` y `estado_habilitacion`, empaqueta cualquier columna adicional no mapeada dentro de `columnas_dinamicas_jsonb`, y si el archivo corresponde a una re-carga de un archivo previamente subido, asienta adicionalmente el evento `RECARGA_ARCHIVO_DUPLICADO` en `RegistroAuditoria`.
+  - `preview_rows` y `all_rows`: muestra de 15 filas más las filas útiles completas (hasta 1000 filas) en RAM para validación preventiva de Dígito Verificador (Módulo 11) y edición inline antes de confirmar.
+- `POST /api/v1/uploads/process/` con los campos multipart `file`, `mapping` y opcionalmente `row_edits` (ediciones por número de fila Excel realizadas en el Paso 3 antes de procesar).
+  El mapper exige `map_rut` y `map_nombre`, admite `map_fecha_vuelo` (con clasificación automática de los 5 formatos de fecha de vuelo mineros en `fecha_vuelo` y `tipo_fecha_vuelo`) y permite asignar las **6 columnas variables típicas de pasajes mineros** (`map_origen -> origen`, `map_destino -> destino`, `map_aerolinea -> aerolinea`, `map_turno -> turno`, `map_telefono -> telefono_contacto`, `map_anotaciones -> anotaciones`). Además, inyecta automáticamente desde `Maestro_Personas` los campos oficiales `faena`, `centro_costo` y `estado_habilitacion`, empaqueta cualquier columna adicional no mapeada dentro de `columnas_dinamicas_jsonb`, y si el archivo corresponde a una re-carga de un archivo previamente subido, asienta adicionalmente el evento `RECARGA_ARCHIVO_DUPLICADO` en `RegistroAuditoria`. En caso de rechazos parciales (`detalle_errores`), la PII rechazada (`rut_cifrado` y `nombre_cifrado`) se resguarda cifrada con Fernet en PostgreSQL y se descifra únicamente en RAM para su propietario junto con la `sugerencia_rut` (calculada vía Módulo 11) y los campos operacionales reales de la fila.
+- `POST /api/v1/uploads/process-corrections/` para subsanar y reprocesar únicamente filas rechazadas corregidas desde Paso 4 o desde **Mis Cargas** (`/historial`), generando un nuevo lote vinculado a `lote_origen_id`, marcando las filas corregidas en el lote original y registrando el evento `REPROCESAR_FILAS_CORREGIDAS` en `RegistroAuditoria`.
 
 El procesamiento exitoso devuelve `200`. Si existen rechazos parciales,
 devuelve `207 Multi-Status` y conserva las filas válidas en una transacción atómica. La respuesta contiene

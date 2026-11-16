@@ -445,3 +445,154 @@ class UploadApiTests(TestCase):
         self.assertTrue(mod_warn["checks"]["misma_cantidad_filas_utiles"])
         self.assertTrue(mod_warn["checks"]["mismos_encabezados"])
         self.assertFalse(mod_warn["checks"]["mismo_contenido_sha256"])
+
+    @override_settings(PII_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii"))
+    def test_rejected_rows_store_encrypted_pii_and_return_full_details_to_owner(self):
+        rows = [
+            {
+                "Rut": "12345678-9",  # DV inválido (esperado -5)
+                "Nombre": "María Pérez",
+                "Fecha_Vuelo": "2026-11-25",
+                "Origen": "SCL",
+                "Destino": "ANF",
+                "Aerolinea": "LATAM",
+                "Campamento": "San José",
+            }
+        ]
+        response = self.client.post(
+            "/api/v1/uploads/process/",
+            {
+                "file": excel_upload(rows, filename="rechazos_pii.xlsx"),
+                "mapping": (
+                    '{"map_rut": "Rut", "map_nombre": "Nombre", '
+                    '"map_fecha_vuelo": "Fecha_Vuelo", "map_origen": "Origen", '
+                    '"map_destino": "Destino", "map_aerolinea": "Aerolinea"}'
+                ),
+            },
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 207)
+        data = response.data["data"]
+        self.assertEqual(data["total_errores"], 1)
+        err = data["detalle_errores"][0]
+        self.assertEqual(err["code"], "INVALID_RUT")
+        self.assertEqual(err["campo_error"], "rut")
+        self.assertEqual(err["rut_ingresado"], "12345678-9")
+        self.assertEqual(err["sugerencia_rut"], "12345678-5")
+        self.assertEqual(err["nombre_ingresado"], "María Pérez")
+        self.assertEqual(err["fecha_vuelo"], "2026-11-25")
+        self.assertEqual(err["origen"], "SCL")
+        self.assertEqual(err["destino"], "ANF")
+        self.assertEqual(err["aerolinea"], "LATAM")
+        self.assertEqual(err["datos_dinamicos"], {"Campamento": "San José"})
+
+        # Verificar que PostgreSQL NO guarda PII en texto plano dentro de LoteCarga
+        lote = LoteCarga.objects.get(id=data["lote_id"])
+        raw_db_err = lote.detalle_errores[0]
+        self.assertNotIn("rut_ingresado", raw_db_err)
+        self.assertNotIn("nombre_ingresado", raw_db_err)
+        self.assertTrue(raw_db_err["rut_cifrado"].startswith("gAAAAAB"))
+        self.assertTrue(raw_db_err["nombre_cifrado"].startswith("gAAAAAB"))
+
+        # Verificar que Mis Cargas devuelve todos los campos + PII descifrada en RAM
+        detail_resp = self.client.get(f"/api/v1/uploads/history/{data['lote_id']}/")
+        self.assertEqual(detail_resp.status_code, 200)
+        detail = detail_resp.data["data"]
+        hist_row = detail["filas_tabla"][0]
+        self.assertEqual(hist_row["estado_fila"], "RECHAZADO")
+        self.assertEqual(hist_row["rut_ingresado"], "12345678-9")
+        self.assertEqual(hist_row["sugerencia_rut"], "12345678-5")
+        self.assertEqual(hist_row["nombre_ingresado"], "María Pérez")
+        self.assertEqual(hist_row["fecha_vuelo"], "2026-11-25")
+        self.assertEqual(hist_row["origen"], "SCL")
+        self.assertEqual(hist_row["destino"], "ANF")
+        self.assertEqual(hist_row["aerolinea"], "LATAM")
+        self.assertEqual(hist_row["datos_dinamicos"], {"Campamento": "San José"})
+
+    @override_settings(PII_ENCRYPTION_KEY=Fernet.generate_key().decode("ascii"))
+    def test_pre_submit_row_edits_and_reprocess_corrections_flow(self):
+        rows_bad = [
+            {
+                "Rut": "12345678-9",
+                "Nombre": "María Pérez",
+                "Fecha_Vuelo": "2026-12-01",
+                "Origen": "SCL",
+                "Destino": "CJC",
+                "Aerolinea": "SKY",
+            }
+        ]
+        # 1. Subida aplicando row_edits directamente antes de procesar
+        edited_resp = self.client.post(
+            "/api/v1/uploads/process/",
+            {
+                "file": excel_upload(rows_bad, filename="con_edicion_previa.xlsx"),
+                "mapping": (
+                    '{"map_rut": "Rut", "map_nombre": "Nombre", '
+                    '"map_fecha_vuelo": "Fecha_Vuelo", "map_origen": "Origen", '
+                    '"map_destino": "Destino", "map_aerolinea": "Aerolinea"}'
+                ),
+                "row_edits": '{"2": {"Rut": "12345678-5"}}',
+            },
+            format="multipart",
+        )
+        self.assertEqual(edited_resp.status_code, 200)
+        self.assertEqual(edited_resp.data["data"]["total_procesados"], 1)
+        self.assertEqual(edited_resp.data["data"]["total_errores"], 0)
+
+        # 2. Subida con error real para luego subsanar vía /uploads/process-corrections/
+        bad_resp = self.client.post(
+            "/api/v1/uploads/process/",
+            {
+                "file": excel_upload(rows_bad, filename="para_subsanar.xlsx"),
+                "mapping": (
+                    '{"map_rut": "Rut", "map_nombre": "Nombre", '
+                    '"map_fecha_vuelo": "Fecha_Vuelo", "map_origen": "Origen", '
+                    '"map_destino": "Destino", "map_aerolinea": "Aerolinea"}'
+                ),
+            },
+            format="multipart",
+        )
+        self.assertEqual(bad_resp.status_code, 207)
+        source_lote_id = bad_resp.data["data"]["lote_id"]
+
+        fix_resp = self.client.post(
+            "/api/v1/uploads/process-corrections/",
+            {
+                "lote_origen_id": source_lote_id,
+                "rows": [
+                    {
+                        "fila": 2,
+                        "rut": "12345678-5",
+                        "nombre": "María Pérez",
+                        "fecha_vuelo": "2026-12-01",
+                        "origen": "SCL",
+                        "destino": "CJC",
+                        "aerolinea": "SKY",
+                        "datos_dinamicos": {"Campamento": "Bajada"},
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(fix_resp.status_code, 200)
+        fix_data = fix_resp.data["data"]
+        self.assertEqual(fix_data["total_procesados"], 1)
+        self.assertEqual(fix_data["total_errores"], 0)
+        self.assertEqual(fix_data["filas_corregidas"], [2])
+
+        # Verificar que el lote original marcó la fila como subsanada y se auditó
+        source_lote = LoteCarga.objects.get(id=source_lote_id)
+        self.assertTrue(source_lote.detalle_errores[0]["corregido"])
+        self.assertEqual(
+            source_lote.detalle_errores[0]["lote_correccion_id"], fix_data["lote_id"]
+        )
+        self.assertTrue(
+            RegistroAuditoria.objects.filter(
+                accion="REPROCESAR_FILAS_CORREGIDAS",
+                modulo="INGESTA",
+                metadata__lote_id=str(fix_data["lote_id"]),
+            ).exists()
+        )
+        self.assertEqual(
+            RegistroViaje.objects.filter(lote_id=fix_data["lote_id"]).count(), 1
+        )

@@ -36,7 +36,7 @@ El proyecto opera bajo una arquitectura de servicios contenerizados desacoplados
 * SimpleJWT & Argon2 (`argon2-cffi`) (Autenticación JWT y hashing resistente a GPU)  
 * Pandas & Openpyxl (Motor de ingesta y lectura de Excel y CSV)  
 * Cryptography (Módulo `Fernet` `AES-128-CBC + HMAC-SHA256` para cifrado PII)  
-* Gunicorn, WhiteNoise, Pytest, Flake8 & Black (Servidor WSGI de producción, servicio de estáticos, suite de **77 pruebas automatizadas** y linters/formateadores contenerizados)
+* Gunicorn, WhiteNoise, Pytest, Flake8 & Black (Servidor WSGI de producción, servicio de estáticos, suite de **79 pruebas automatizadas** y linters/formateadores contenerizados)
 
 **Base de Datos & DevSecOps:**
 
@@ -306,6 +306,7 @@ sin autenticación.
 | `GET` | `/api/v1/auth/me/` | Usuario autenticado |
 | `POST` | `/api/v1/uploads/headers/` | Cargador |
 | `POST` | `/api/v1/uploads/process/` | Cargador |
+| `POST` | `/api/v1/uploads/process-corrections/` | Cargador |
 | `GET` | `/api/v1/uploads/history/` | Cargador |
 | `GET` | `/api/v1/uploads/history/<lote_id>/` | Cargador propietario |
 | `POST` | `/api/v1/master-persons/import/` | Administrador |

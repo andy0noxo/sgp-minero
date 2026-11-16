@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getUploadDetail, getUploadHistory } from './api';
+import { getUploadDetail, getUploadHistory, processUploadCorrections } from './api';
 
 const initialResult = {
   results: [],
@@ -38,6 +38,64 @@ function statusBadgeClass(status) {
   return 'bg-sky-500/10 text-sky-400 border-sky-500/30';
 }
 
+function escapeCsvCell(value) {
+  const text = String(value ?? '');
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function downloadRejectedCsv(items, fileName = 'filas_rechazadas_lote.csv') {
+  const headers = [
+    'Fila Excel',
+    'Estado',
+    'Codigo Error',
+    'Campo Afectado',
+    'Motivo Rechazo',
+    'RUT Ingresado',
+    'Sugerencia RUT (Modulo 11)',
+    'Nombre Ingresado',
+    'Fecha Vuelo',
+    'Origen',
+    'Destino',
+    'Aerolinea',
+    'Turno',
+    'Telefono Contacto',
+    'Anotaciones',
+  ];
+  const lines = [headers.map(escapeCsvCell).join(';')];
+  items.forEach((item) => {
+    lines.push(
+      [
+        item.fila ?? '',
+        item.corregido ? 'SUBSANADO' : 'RECHAZADO',
+        item.code ?? '',
+        item.campo_error ?? '',
+        item.message ?? '',
+        item.rut_ingresado ?? '',
+        item.sugerencia_rut ?? '',
+        item.nombre_ingresado ?? '',
+        item.fecha_vuelo ?? '',
+        item.origen ?? '',
+        item.destino ?? '',
+        item.aerolinea ?? '',
+        item.turno ?? '',
+        item.telefono_contacto ?? '',
+        item.anotaciones ?? '',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+  });
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export default function UploadsHistoryView() {
   const [result, setResult] = useState(initialResult);
   const [selectedBatch, setSelectedBatch] = useState(null);
@@ -51,12 +109,41 @@ export default function UploadsHistoryView() {
   const [rowSearch, setRowSearch] = useState('');
   const [rowPage, setRowPage] = useState(1);
 
+  // Corrección inline de filas rechazadas
+  const [rejectedDrafts, setRejectedDrafts] = useState({});
+  const [reprocessing, setReprocessing] = useState(false);
+  const [correctionBanner, setCorrectionBanner] = useState(null);
+
+  const buildDraftsFromBatch = (batch) => {
+    const next = {};
+    (batch?.detalle_errores || []).forEach((err) => {
+      if (err?.fila === undefined || err?.fila === null) return;
+      next[err.fila] = {
+        fila: err.fila,
+        rut: err.rut_ingresado === '—' ? '' : String(err.rut_ingresado ?? ''),
+        nombre: err.nombre_ingresado === '—' ? '' : String(err.nombre_ingresado ?? ''),
+        fecha_vuelo: err.fecha_vuelo === '—' ? '' : String(err.fecha_vuelo ?? ''),
+        origen: err.origen === '—' ? '' : String(err.origen ?? ''),
+        destino: err.destino === '—' ? '' : String(err.destino ?? ''),
+        aerolinea: err.aerolinea === '—' ? '' : String(err.aerolinea ?? ''),
+        turno: err.turno === '—' ? '' : String(err.turno ?? ''),
+        telefono_contacto:
+          err.telefono_contacto === '—' ? '' : String(err.telefono_contacto ?? ''),
+        anotaciones: err.anotaciones === '—' ? '' : String(err.anotaciones ?? ''),
+        datos_dinamicos: err.datos_dinamicos || {},
+      };
+    });
+    return next;
+  };
+
   const showDetail = async (batchId) => {
     setError('');
     setDetailLoading(true);
+    setCorrectionBanner(null);
     try {
       const response = await getUploadDetail(batchId);
       setSelectedBatch(response.data);
+      setRejectedDrafts(buildDraftsFromBatch(response.data));
       setRowFilter('ALL');
       setRowSearch('');
       setRowPage(1);
@@ -141,17 +228,23 @@ export default function UploadsHistoryView() {
         faena: '—',
         centro_costo: '—',
         estado_habilitacion: err.code === 'PERSON_INACTIVE' ? 'Inhabilitado' : '—',
-        fecha_vuelo: '—',
-        tipo_fecha_vuelo: '—',
-        origen: '—',
-        destino: '—',
-        aerolinea: '—',
-        turno: '—',
-        telefono_contacto: '—',
-        anotaciones: '—',
-        rut_cifrado_preview: 'No persistido',
-        nombre_cifrado_preview: 'No persistido',
-        datos_dinamicos: {},
+        fecha_vuelo: err.fecha_vuelo || '—',
+        tipo_fecha_vuelo: err.tipo_fecha_vuelo || '—',
+        origen: err.origen || '—',
+        destino: err.destino || '—',
+        aerolinea: err.aerolinea || '—',
+        turno: err.turno || '—',
+        telefono_contacto: err.telefono_contacto || '—',
+        anotaciones: err.anotaciones || '—',
+        rut_ingresado: err.rut_ingresado || '—',
+        nombre_ingresado: err.nombre_ingresado || '—',
+        sugerencia_rut: err.sugerencia_rut || null,
+        campo_error: err.campo_error || null,
+        corregido: Boolean(err.corregido),
+        lote_correccion_id: err.lote_correccion_id || null,
+        rut_cifrado_preview: err.rut_ingresado || 'No informado',
+        nombre_cifrado_preview: err.nombre_ingresado || 'No informado',
+        datos_dinamicos: err.datos_dinamicos || {},
         code: err.code || 'ERROR',
         message: err.message || 'Fila rechazada en validación.',
       });
@@ -170,6 +263,8 @@ export default function UploadsHistoryView() {
         .toLowerCase();
       return (
         String(row.fila).includes(query) ||
+        String(row.rut_ingresado || '').toLowerCase().includes(query) ||
+        String(row.nombre_ingresado || '').toLowerCase().includes(query) ||
         String(row.faena || '').toLowerCase().includes(query) ||
         String(row.centro_costo || '').toLowerCase().includes(query) ||
         String(row.fecha_vuelo || '').toLowerCase().includes(query) ||
@@ -183,6 +278,64 @@ export default function UploadsHistoryView() {
       );
     });
   }, [unifiedRows, rowFilter, rowSearch]);
+
+  const updateRejectedDraftField = (fila, field, value) => {
+    setRejectedDrafts((prev) => ({
+      ...prev,
+      [fila]: {
+        ...(prev[fila] || { fila }),
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleReprocessRejected = async () => {
+    if (!selectedBatch || reprocessing) return;
+    const pendingErrors = (selectedBatch.detalle_errores || []).filter((item) => !item.corregido);
+    if (pendingErrors.length === 0) return;
+
+    const payloadRows = pendingErrors
+      .map((item) => {
+        const draft = rejectedDrafts[item.fila] || {};
+        return {
+          fila: item.fila,
+          rut: draft.rut ?? (item.rut_ingresado === '—' ? '' : item.rut_ingresado || ''),
+          nombre:
+            draft.nombre ?? (item.nombre_ingresado === '—' ? '' : item.nombre_ingresado || ''),
+          fecha_vuelo:
+            draft.fecha_vuelo ?? (item.fecha_vuelo === '—' ? '' : item.fecha_vuelo || ''),
+          origen: draft.origen ?? (item.origen === '—' ? '' : item.origen || ''),
+          destino: draft.destino ?? (item.destino === '—' ? '' : item.destino || ''),
+          aerolinea: draft.aerolinea ?? (item.aerolinea === '—' ? '' : item.aerolinea || ''),
+          turno: draft.turno ?? (item.turno === '—' ? '' : item.turno || ''),
+          telefono_contacto:
+            draft.telefono_contacto ??
+            (item.telefono_contacto === '—' ? '' : item.telefono_contacto || ''),
+          anotaciones:
+            draft.anotaciones ?? (item.anotaciones === '—' ? '' : item.anotaciones || ''),
+          datos_dinamicos: draft.datos_dinamicos || item.datos_dinamicos || {},
+        };
+      })
+      .filter((r) => r.rut || r.nombre);
+
+    if (payloadRows.length === 0) return;
+
+    setReprocessing(true);
+    setError('');
+    try {
+      const response = await processUploadCorrections(payloadRows, selectedBatch.id);
+      const corrData = response.data || {};
+      const detailResp = await getUploadDetail(selectedBatch.id);
+      setSelectedBatch(detailResp.data);
+      setRejectedDrafts(buildDraftsFromBatch(detailResp.data));
+      setCorrectionBanner(corrData);
+      await loadHistory(page, false);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setReprocessing(false);
+    }
+  };
 
   const totalRowPages = Math.max(1, Math.ceil(filteredRows.length / ROWS_PER_PAGE));
   const paginatedRows = useMemo(() => {
@@ -757,7 +910,7 @@ export default function UploadsHistoryView() {
                   setRowSearch(e.target.value);
                   setRowPage(1);
                 }}
-                placeholder="Buscar por # fila, faena, código de rechazo o valor de columna dinámica..."
+                placeholder="Buscar por # fila, RUT/nombre en filas rechazadas, faena, código o columna dinámica..."
                 className="flex-1 min-w-[240px] bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
               />
               <span className="text-[11px] text-slate-400">
@@ -797,13 +950,21 @@ export default function UploadsHistoryView() {
                   <tbody className="divide-y divide-slate-800/60 bg-slate-950/40">
                     {paginatedRows.map((row, idx) => {
                       const isApproved = row.estado_fila === 'APROBADO';
+                      const isRutErr =
+                        !isApproved && (row.campo_error === 'rut' || row.campo_error === 'rut_nombre');
+                      const isNombreErr =
+                        !isApproved &&
+                        (row.campo_error === 'nombre' || row.campo_error === 'rut_nombre');
+
                       return (
                         <tr
                           key={`${row.fila}-${row.estado_fila}-${idx}`}
                           className={
                             isApproved
                               ? 'hover:bg-slate-800/30 transition-colors'
-                              : 'bg-rose-950/15 hover:bg-rose-950/25 transition-colors'
+                              : row.corregido
+                                ? 'bg-emerald-950/15 hover:bg-emerald-950/25 transition-colors'
+                                : 'bg-rose-950/15 hover:bg-rose-950/25 transition-colors'
                           }
                         >
                           <td className="p-3 font-mono font-bold text-slate-400">#{row.fila}</td>
@@ -811,6 +972,10 @@ export default function UploadsHistoryView() {
                             {isApproved ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                                 ✓ APROBADO
+                              </span>
+                            ) : row.corregido ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                ↻ SUBSANADO
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
@@ -827,7 +992,25 @@ export default function UploadsHistoryView() {
                                 🔒 {row.rut_cifrado_preview}
                               </span>
                             ) : (
-                              <span className="text-[11px] text-slate-500 italic">No persistido</span>
+                              <div className="flex flex-col gap-0.5">
+                                <span
+                                  className={`font-mono text-xs px-1.5 py-0.5 rounded inline-block w-fit ${
+                                    isRutErr
+                                      ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40 font-semibold'
+                                      : 'text-amber-200'
+                                  }`}
+                                  title="Valor recuperado temporalmente en RAM para corrección del propietario (resguardado con Fernet en PostgreSQL)"
+                                >
+                                  {row.rut_ingresado && row.rut_ingresado !== '—'
+                                    ? row.rut_ingresado
+                                    : 'No informado'}
+                                </span>
+                                {row.sugerencia_rut && !row.corregido && (
+                                  <span className="text-[10px] font-mono text-amber-300">
+                                    Sugerencia Módulo 11: <strong>{row.sugerencia_rut}</strong>
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="p-3">
@@ -839,7 +1022,17 @@ export default function UploadsHistoryView() {
                                 🔒 {row.nombre_cifrado_preview}
                               </span>
                             ) : (
-                              <span className="text-[11px] text-slate-500 italic">No persistido</span>
+                              <span
+                                className={`text-xs px-1.5 py-0.5 rounded inline-block ${
+                                  isNombreErr
+                                    ? 'bg-amber-500/20 text-amber-200 border border-amber-500/40 font-semibold'
+                                    : 'text-slate-200'
+                                }`}
+                              >
+                                {row.nombre_ingresado && row.nombre_ingresado !== '—'
+                                  ? row.nombre_ingresado
+                                  : 'No informado'}
+                              </span>
                             )}
                           </td>
                           <td className="p-3">
@@ -850,6 +1043,10 @@ export default function UploadsHistoryView() {
                             ) : row.code === 'PERSON_INACTIVE' ? (
                               <span className="px-2 py-0.5 rounded bg-rose-500/10 text-rose-300 border border-rose-500/25 text-[10px] font-semibold">
                                 ✕ Inhabilitado
+                              </span>
+                            ) : row.code === 'PERSON_NOT_FOUND' ? (
+                              <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/25 text-[10px] font-semibold">
+                                ? No registrado en Maestro
                               </span>
                             ) : (
                               <span className="text-slate-500">—</span>
@@ -865,15 +1062,19 @@ export default function UploadsHistoryView() {
                             )}
                           </td>
                           <td className="p-3 font-mono text-[11px] text-slate-300">
-                            {isApproved ? (row.centro_costo || 'General') : '—'}
+                            {isApproved ? row.centro_costo || 'General' : '—'}
                           </td>
                           <td className="p-3">
-                            {isApproved && row.fecha_vuelo && row.fecha_vuelo !== '—' ? (
+                            {row.fecha_vuelo && row.fecha_vuelo !== '—' ? (
                               <div className="flex flex-col gap-0.5">
-                                <span className="font-mono text-emerald-300 font-semibold">
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    isApproved ? 'text-emerald-300' : 'text-amber-200'
+                                  }`}
+                                >
                                   {row.fecha_vuelo}
                                 </span>
-                                {row.tipo_fecha_vuelo && row.tipo_fecha_vuelo !== 'No informada' && (
+                                {row.tipo_fecha_vuelo && row.tipo_fecha_vuelo !== 'No informada' && row.tipo_fecha_vuelo !== '—' && (
                                   <span className="text-[9px] text-slate-400">
                                     {row.tipo_fecha_vuelo}
                                   </span>
@@ -883,33 +1084,30 @@ export default function UploadsHistoryView() {
                               <span className="text-slate-500">—</span>
                             )}
                           </td>
-                          <td className="p-3 text-slate-300">
-                            {isApproved ? (row.origen || '—') : '—'}
-                          </td>
-                          <td className="p-3 text-slate-300">
-                            {isApproved ? (row.destino || '—') : '—'}
-                          </td>
-                          <td className="p-3 text-slate-300">
-                            {isApproved ? (row.aerolinea || '—') : '—'}
-                          </td>
-                          <td className="p-3 text-slate-300">
-                            {isApproved ? (row.turno || '—') : '—'}
-                          </td>
+                          <td className="p-3 text-slate-300">{row.origen || '—'}</td>
+                          <td className="p-3 text-slate-300">{row.destino || '—'}</td>
+                          <td className="p-3 text-slate-300">{row.aerolinea || '—'}</td>
+                          <td className="p-3 text-slate-300">{row.turno || '—'}</td>
                           <td className="p-3 text-slate-300 font-mono text-[11px]">
-                            {isApproved ? (row.telefono_contacto || '—') : '—'}
+                            {row.telefono_contacto || '—'}
                           </td>
-                          <td className="p-3 text-slate-300">
-                            {isApproved ? (row.anotaciones || '—') : '—'}
-                          </td>
+                          <td className="p-3 text-slate-300">{row.anotaciones || '—'}</td>
                           {dynamicColumns.map((col) => (
                             <td key={col} className="p-3 text-amber-200/90 font-mono text-[11px]">
-                              {isApproved ? (row.datos_dinamicos?.[col] ?? '—') : '—'}
+                              {row.datos_dinamicos?.[col] ?? '—'}
                             </td>
                           ))}
                           <td className="p-3">
                             {isApproved ? (
                               <span className="text-[11px] text-emerald-300/90">
                                 {row.message}
+                              </span>
+                            ) : row.corregido ? (
+                              <span className="text-[11px] text-emerald-300 font-semibold">
+                                ✓ Subsanada posteriormente en Lote{' '}
+                                <span className="font-mono">
+                                  {String(row.lote_correccion_id || '').slice(0, 8)}
+                                </span>
                               </span>
                             ) : (
                               <span className="text-[11px] text-rose-300">
@@ -956,6 +1154,175 @@ export default function UploadsHistoryView() {
                   >
                     Siguiente
                   </button>
+                </div>
+              </div>
+            )}
+
+            {/* Subsanación y Corrección Directa de Filas Rechazadas */}
+            {selectedBatch.detalle_errores?.length > 0 && (
+              <div className="border border-rose-900/40 rounded-xl overflow-hidden bg-slate-900/40 mt-4">
+                <div className="bg-rose-950/35 border-b border-rose-900/30 px-4 py-3 flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <h5 className="text-xs font-bold text-rose-300 uppercase tracking-wider">
+                      Corrección y Reprocesamiento de Filas Rechazadas ({selectedBatch.detalle_errores.length})
+                    </h5>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Edita aquí los campos con error de este lote histórico o descarga las filas observadas en CSV para corregirlas y reenviarlas sin recargar el archivo completo.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadRejectedCsv(
+                          selectedBatch.detalle_errores,
+                          `rechazados_${String(selectedBatch.id || 'lote').slice(0, 8)}.csv`
+                        )
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                    >
+                      ⬇ Descargar Rechazados (.CSV)
+                    </button>
+                    {selectedBatch.detalle_errores.some((err) => !err.corregido) && (
+                      <button
+                        type="button"
+                        disabled={reprocessing}
+                        onClick={handleReprocessRejected}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-[11px] font-bold shadow cursor-pointer"
+                      >
+                        {reprocessing ? 'Reprocesando...' : '↻ Reprocesar Fila(s) Corregida(s)'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {correctionBanner && (
+                  <div className="px-4 py-2.5 bg-emerald-950/30 border-b border-emerald-500/30 text-xs text-emerald-300">
+                    ✓ Subsanación ejecutada en Lote{' '}
+                    <span className="font-mono font-bold">{correctionBanner.lote_id}</span>:{' '}
+                    {correctionBanner.total_procesados} fila(s) aprobada(s) y{' '}
+                    {correctionBanner.total_errores} aún observada(s).
+                  </div>
+                )}
+
+                <div className="overflow-x-auto max-h-72">
+                  <table className="w-full text-left text-xs text-slate-300 whitespace-nowrap">
+                    <thead className="bg-slate-900 text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-800">
+                      <tr>
+                        <th className="p-2.5 font-mono"># Fila</th>
+                        <th className="p-2.5 text-rose-300">Motivo / Estado</th>
+                        <th className="p-2.5 text-amber-400">RUT Ingresado</th>
+                        <th className="p-2.5 text-sky-400">Nombre Ingresado</th>
+                        <th className="p-2.5 text-emerald-400">Fecha Vuelo</th>
+                        <th className="p-2.5">Origen</th>
+                        <th className="p-2.5">Destino</th>
+                        <th className="p-2.5">Aerolínea</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/50">
+                      {selectedBatch.detalle_errores.map((item, idx) => {
+                        const draft = rejectedDrafts[item.fila] || {};
+                        const isFixed = Boolean(item.corregido);
+                        const isRutErr =
+                          item.campo_error === 'rut' || item.campo_error === 'rut_nombre';
+                        const isNombreErr =
+                          item.campo_error === 'nombre' || item.campo_error === 'rut_nombre';
+
+                        return (
+                          <tr
+                            key={`fix-${item.fila}-${idx}`}
+                            className={isFixed ? 'bg-emerald-950/15' : 'bg-rose-950/10'}
+                          >
+                            <td className="p-2.5 font-mono font-bold text-rose-300">#{item.fila}</td>
+                            <td className="p-2.5 whitespace-normal min-w-[240px] max-w-sm">
+                              {isFixed ? (
+                                <span className="text-emerald-300 font-semibold">
+                                  ✓ Subsanada en Lote{' '}
+                                  {String(item.lote_correccion_id || '').slice(0, 8)}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-rose-300">
+                                  <strong className="font-mono">[{item.code}]</strong>{' '}
+                                  {item.message}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-2.5">
+                              <div className="flex flex-col gap-1">
+                                <input
+                                  type="text"
+                                  disabled={isFixed}
+                                  value={
+                                    draft.rut ??
+                                    (item.rut_ingresado === '—' ? '' : item.rut_ingresado || '')
+                                  }
+                                  onChange={(e) =>
+                                    updateRejectedDraftField(item.fila, 'rut', e.target.value)
+                                  }
+                                  className={`w-32 px-2 py-1 rounded text-xs font-mono bg-slate-900 border focus:outline-none disabled:opacity-60 ${
+                                    !isFixed && isRutErr
+                                      ? 'border-rose-500 text-rose-200'
+                                      : 'border-slate-700 text-white'
+                                  }`}
+                                />
+                                {!isFixed && item.sugerencia_rut && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateRejectedDraftField(
+                                        item.fila,
+                                        'rut',
+                                        item.sugerencia_rut
+                                      )
+                                    }
+                                    className="text-left text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-mono cursor-pointer"
+                                  >
+                                    Usar {item.sugerencia_rut}
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                            <td className="p-2.5">
+                              <input
+                                type="text"
+                                disabled={isFixed}
+                                value={
+                                  draft.nombre ??
+                                  (item.nombre_ingresado === '—' ? '' : item.nombre_ingresado || '')
+                                }
+                                onChange={(e) =>
+                                  updateRejectedDraftField(item.fila, 'nombre', e.target.value)
+                                }
+                                className={`w-44 px-2 py-1 rounded text-xs bg-slate-900 border focus:outline-none disabled:opacity-60 ${
+                                  !isFixed && isNombreErr
+                                    ? 'border-amber-500 text-amber-200'
+                                    : 'border-slate-700 text-slate-200'
+                                }`}
+                              />
+                            </td>
+                            <td className="p-2.5">
+                              <input
+                                type="text"
+                                disabled={isFixed}
+                                value={
+                                  draft.fecha_vuelo ??
+                                  (item.fecha_vuelo === '—' ? '' : item.fecha_vuelo || '')
+                                }
+                                onChange={(e) =>
+                                  updateRejectedDraftField(item.fila, 'fecha_vuelo', e.target.value)
+                                }
+                                placeholder="YYYY-MM-DD"
+                                className="w-28 px-2 py-1 rounded text-xs font-mono bg-slate-900 border border-slate-700 text-emerald-300 focus:outline-none disabled:opacity-60"
+                              />
+                            </td>
+                            <td className="p-2.5 text-slate-300">{item.origen || '—'}</td>
+                            <td className="p-2.5 text-slate-300">{item.destino || '—'}</td>
+                            <td className="p-2.5 text-slate-300">{item.aerolinea || '—'}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             )}

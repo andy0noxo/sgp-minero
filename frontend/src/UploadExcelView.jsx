@@ -1,10 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { getMasterPeople, getUploadHeaders, importMasterPeople, processUpload } from './api';
+import {
+  getMasterPeople,
+  getUploadHeaders,
+  importMasterPeople,
+  processUpload,
+  processUploadCorrections,
+} from './api';
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const CSV_MIMES = new Set(['text/csv', 'application/csv', 'application/vnd.ms-excel']);
+const STEP3_ROWS_PER_PAGE = 25;
 
 function formatFileSize(bytes) {
   if (!bytes) return '0 B';
@@ -14,10 +21,112 @@ function formatFileSize(bytes) {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function checkRutFormat(val) {
-  if (!val || typeof val !== 'string') return false;
-  const clean = val.replace(/[^0-9kK]/g, '');
-  return clean.length >= 8 && clean.length <= 9;
+function validateRutModulo11Client(val) {
+  const raw = String(val ?? '').trim();
+  if (!raw) {
+    return {
+      isEmpty: true,
+      isValid: false,
+      expectedDv: null,
+      suggestedRut: null,
+      reason: 'RUT vacío',
+    };
+  }
+  const clean = raw.toUpperCase().replace(/[^0-9K]/g, '');
+  if (clean.length < 2) {
+    return {
+      isEmpty: false,
+      isValid: false,
+      expectedDv: null,
+      suggestedRut: null,
+      reason: 'Longitud insuficiente',
+    };
+  }
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+  if (!/^\d+$/.test(body) || body.length < 7 || body.length > 8) {
+    return {
+      isEmpty: false,
+      isValid: false,
+      expectedDv: null,
+      suggestedRut: null,
+      reason: 'Cuerpo numérico inválido',
+    };
+  }
+  let sum = 0;
+  let multiplier = 2;
+  for (let i = body.length - 1; i >= 0; i -= 1) {
+    sum += Number(body[i]) * multiplier;
+    multiplier = multiplier === 7 ? 2 : multiplier + 1;
+  }
+  const remainder = 11 - (sum % 11);
+  const expectedDv = remainder === 11 ? '0' : remainder === 10 ? 'K' : String(remainder);
+  const isValid = dv === expectedDv;
+  return {
+    isEmpty: false,
+    isValid,
+    expectedDv,
+    suggestedRut: isValid ? null : `${body}-${expectedDv}`,
+    reason: isValid ? '' : `DV incorrecto (esperado: -${expectedDv})`,
+  };
+}
+
+function escapeCsvCell(value) {
+  const text = String(value ?? '');
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function downloadRejectedCsv(items, fileName = 'filas_rechazadas.csv') {
+  const headers = [
+    'Fila Excel',
+    'Estado',
+    'Codigo Error',
+    'Campo Afectado',
+    'Motivo Rechazo',
+    'RUT Ingresado',
+    'Sugerencia RUT (Modulo 11)',
+    'Nombre Ingresado',
+    'Fecha Vuelo',
+    'Origen',
+    'Destino',
+    'Aerolinea',
+    'Turno',
+    'Telefono Contacto',
+    'Anotaciones',
+  ];
+  const lines = [headers.map(escapeCsvCell).join(';')];
+  items.forEach((item) => {
+    lines.push(
+      [
+        item.fila ?? '',
+        item.corregido ? 'SUBSANADO' : 'RECHAZADO',
+        item.code ?? '',
+        item.campo_error ?? '',
+        item.message ?? '',
+        item.rut_ingresado ?? '',
+        item.sugerencia_rut ?? '',
+        item.nombre_ingresado ?? '',
+        item.fecha_vuelo ?? '',
+        item.origen ?? '',
+        item.destino ?? '',
+        item.aerolinea ?? '',
+        item.turno ?? '',
+        item.telefono_contacto ?? '',
+        item.anotaciones ?? '',
+      ]
+        .map(escapeCsvCell)
+        .join(';')
+    );
+  });
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 function cleanDisplayValue(val) {
@@ -210,9 +319,16 @@ export default function UploadExcelView({ role }) {
   const [confirmDuplicateUpload, setConfirmDuplicateUpload] = useState(false);
   const [columnSamples, setColumnSamples] = useState({});
   const [previewRows, setPreviewRows] = useState([]);
+  const [allRows, setAllRows] = useState([]);
+  const [rowEdits, setRowEdits] = useState({});
+  const [showOnlyStep3Errors, setShowOnlyStep3Errors] = useState(false);
+  const [step3Page, setStep3Page] = useState(1);
   const [mapping, setMapping] = useState(INITIAL_MAPPING);
   const [autoDetectedFields, setAutoDetectedFields] = useState({});
   const [result, setResult] = useState(null);
+  const [rejectedDrafts, setRejectedDrafts] = useState({});
+  const [reprocessing, setReprocessing] = useState(false);
+  const [correctionResult, setCorrectionResult] = useState(null);
   const [error, setError] = useState('');
   const [toast, setToast] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -227,8 +343,7 @@ export default function UploadExcelView({ role }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const rejectFile = (title, message) => {
-    setFile(null);
+  const clearUploadWorkflowState = () => {
     setHeaders([]);
     setFileSummary(null);
     setFileFingerprint(null);
@@ -236,10 +351,21 @@ export default function UploadExcelView({ role }) {
     setConfirmDuplicateUpload(false);
     setColumnSamples({});
     setPreviewRows([]);
+    setAllRows([]);
+    setRowEdits({});
+    setShowOnlyStep3Errors(false);
+    setStep3Page(1);
     setMapping(INITIAL_MAPPING);
     setAutoDetectedFields({});
     setResult(null);
+    setRejectedDrafts({});
+    setCorrectionResult(null);
     setCurrentStep(1);
+  };
+
+  const rejectFile = (title, message) => {
+    setFile(null);
+    clearUploadWorkflowState();
     setError(message);
     setToast({ type: 'error', title, message });
   };
@@ -279,17 +405,7 @@ export default function UploadExcelView({ role }) {
     }
 
     setFile(candidate);
-    setHeaders([]);
-    setFileSummary(null);
-    setFileFingerprint(null);
-    setDuplicateWarning(null);
-    setConfirmDuplicateUpload(false);
-    setColumnSamples({});
-    setPreviewRows([]);
-    setMapping(INITIAL_MAPPING);
-    setAutoDetectedFields({});
-    setResult(null);
-    setCurrentStep(1);
+    clearUploadWorkflowState();
     setError('');
     setToast(null);
   };
@@ -300,19 +416,31 @@ export default function UploadExcelView({ role }) {
 
   const resetForm = () => {
     setFile(null);
-    setHeaders([]);
-    setFileSummary(null);
-    setFileFingerprint(null);
-    setDuplicateWarning(null);
-    setConfirmDuplicateUpload(false);
-    setColumnSamples({});
-    setPreviewRows([]);
-    setMapping(INITIAL_MAPPING);
-    setAutoDetectedFields({});
-    setResult(null);
-    setCurrentStep(1);
+    clearUploadWorkflowState();
     setError('');
     setToast(null);
+  };
+
+  const buildRejectedDraftsMap = (errorsList = []) => {
+    const nextDrafts = {};
+    errorsList.forEach((item) => {
+      if (item?.fila === undefined || item?.fila === null) return;
+      nextDrafts[item.fila] = {
+        fila: item.fila,
+        rut: item.rut_ingresado === '—' ? '' : String(item.rut_ingresado ?? ''),
+        nombre: item.nombre_ingresado === '—' ? '' : String(item.nombre_ingresado ?? ''),
+        fecha_vuelo: item.fecha_vuelo === '—' ? '' : String(item.fecha_vuelo ?? ''),
+        origen: item.origen === '—' ? '' : String(item.origen ?? ''),
+        destino: item.destino === '—' ? '' : String(item.destino ?? ''),
+        aerolinea: item.aerolinea === '—' ? '' : String(item.aerolinea ?? ''),
+        turno: item.turno === '—' ? '' : String(item.turno ?? ''),
+        telefono_contacto:
+          item.telefono_contacto === '—' ? '' : String(item.telefono_contacto ?? ''),
+        anotaciones: item.anotaciones === '—' ? '' : String(item.anotaciones ?? ''),
+        datos_dinamicos: item.datos_dinamicos || {},
+      };
+    });
+    return nextDrafts;
   };
 
   const readHeaders = async () => {
@@ -326,6 +454,10 @@ export default function UploadExcelView({ role }) {
       const detectedHeaders = data.headers || [];
       const detectedMap = autoDetectStandardColumns(detectedHeaders);
       const dupWarn = data.duplicate_warning || null;
+      const incomingAllRows =
+        Array.isArray(data.all_rows) && data.all_rows.length > 0
+          ? data.all_rows
+          : data.preview_rows || [];
       setHeaders(detectedHeaders);
       setFileSummary(data.file_summary || null);
       setFileFingerprint(data.file_fingerprint || null);
@@ -333,6 +465,10 @@ export default function UploadExcelView({ role }) {
       setConfirmDuplicateUpload(false);
       setColumnSamples(data.column_samples || {});
       setPreviewRows(data.preview_rows || []);
+      setAllRows(incomingAllRows);
+      setRowEdits({});
+      setShowOnlyStep3Errors(false);
+      setStep3Page(1);
       setMapping(detectedMap);
       setAutoDetectedFields(detectedMap);
       if (dupWarn?.detected) {
@@ -369,8 +505,15 @@ export default function UploadExcelView({ role }) {
           payloadMapping[key] = mapping[key];
         }
       });
-      const response = isAdmin ? await importMasterPeople(file) : await processUpload(file, payloadMapping);
-      setResult(response.data);
+      const response = isAdmin
+        ? await importMasterPeople(file)
+        : await processUpload(file, payloadMapping, rowEdits);
+      const resData = response.data;
+      setResult(resData);
+      if (!isAdmin) {
+        setRejectedDrafts(buildRejectedDraftsMap(resData?.detalle_errores || []));
+        setCorrectionResult(null);
+      }
       if (isAdmin) {
         await loadMasterPeople();
       } else {
@@ -381,6 +524,137 @@ export default function UploadExcelView({ role }) {
       setToast({ title: 'Error al procesar archivo', message: requestError.message });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const updateStep3Cell = (fila, colName, value) => {
+    if (!colName) return;
+    setRowEdits((prev) => ({
+      ...prev,
+      [fila]: {
+        ...prev[fila],
+        [colName]: value,
+      },
+    }));
+  };
+
+  const getStep3CellValue = (row, colName) => {
+    if (!colName) return '';
+    const editedRow = rowEdits[row.fila];
+    if (editedRow && Object.prototype.hasOwnProperty.call(editedRow, colName)) {
+      return String(editedRow[colName] ?? '');
+    }
+    return cleanDisplayValue(row.data?.[colName]);
+  };
+
+  const updateRejectedDraftField = (fila, field, value) => {
+    setRejectedDrafts((prev) => ({
+      ...prev,
+      [fila]: {
+        ...(prev[fila] || { fila }),
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleReprocessRejected = async () => {
+    const pendingErrors = (result?.detalle_errores || []).filter((item) => !item.corregido);
+    if (pendingErrors.length === 0 || reprocessing) return;
+
+    const payloadRows = pendingErrors
+      .map((item) => {
+        const draft = rejectedDrafts[item.fila] || {};
+        return {
+          fila: item.fila,
+          rut: draft.rut ?? (item.rut_ingresado === '—' ? '' : item.rut_ingresado || ''),
+          nombre:
+            draft.nombre ?? (item.nombre_ingresado === '—' ? '' : item.nombre_ingresado || ''),
+          fecha_vuelo:
+            draft.fecha_vuelo ?? (item.fecha_vuelo === '—' ? '' : item.fecha_vuelo || ''),
+          origen: draft.origen ?? (item.origen === '—' ? '' : item.origen || ''),
+          destino: draft.destino ?? (item.destino === '—' ? '' : item.destino || ''),
+          aerolinea: draft.aerolinea ?? (item.aerolinea === '—' ? '' : item.aerolinea || ''),
+          turno: draft.turno ?? (item.turno === '—' ? '' : item.turno || ''),
+          telefono_contacto:
+            draft.telefono_contacto ??
+            (item.telefono_contacto === '—' ? '' : item.telefono_contacto || ''),
+          anotaciones:
+            draft.anotaciones ?? (item.anotaciones === '—' ? '' : item.anotaciones || ''),
+          datos_dinamicos: draft.datos_dinamicos || item.datos_dinamicos || {},
+        };
+      })
+      .filter((row) => row.rut || row.nombre);
+
+    if (payloadRows.length === 0) return;
+
+    setReprocessing(true);
+    setError('');
+    try {
+      const response = await processUploadCorrections(payloadRows, result?.lote_id || null);
+      const corrData = response.data || {};
+      const fixedSet = new Set(corrData.filas_corregidas || []);
+      const stillErrorsMap = new Map(
+        (corrData.detalle_errores || []).map((errItem) => [errItem.fila, errItem])
+      );
+
+      setResult((prev) => {
+        if (!prev) return prev;
+        const updatedErrors = (prev.detalle_errores || []).map((errItem) => {
+          if (fixedSet.has(errItem.fila)) {
+            return {
+              ...errItem,
+              corregido: true,
+              lote_correccion_id: corrData.lote_id,
+              rut_ingresado: rejectedDrafts[errItem.fila]?.rut || errItem.rut_ingresado,
+              nombre_ingresado: rejectedDrafts[errItem.fila]?.nombre || errItem.nombre_ingresado,
+            };
+          }
+          if (stillErrorsMap.has(errItem.fila)) {
+            return { ...stillErrorsMap.get(errItem.fila), corregido: false };
+          }
+          return errItem;
+        });
+        return {
+          ...prev,
+          detalle_errores: updatedErrors,
+        };
+      });
+
+      setRejectedDrafts((prev) => {
+        const next = { ...prev };
+        (corrData.detalle_errores || []).forEach((errItem) => {
+          next[errItem.fila] = {
+            ...(next[errItem.fila] || { fila: errItem.fila }),
+            rut: errItem.rut_ingresado === '—' ? '' : String(errItem.rut_ingresado ?? ''),
+            nombre: errItem.nombre_ingresado === '—' ? '' : String(errItem.nombre_ingresado ?? ''),
+          };
+        });
+        return next;
+      });
+
+      setCorrectionResult(corrData);
+      if (fixedSet.size > 0) {
+        setToast({
+          type: 'warning',
+          title: 'Subsanación procesada',
+          message: `Se aprobaron e insertaron ${fixedSet.size} fila(s) corregida(s) en el Lote ${corrData.lote_id}.`,
+        });
+      } else {
+        setToast({
+          type: 'error',
+          title: 'Persisten errores en filas corregidas',
+          message: 'Revisa los motivos actualizados en las filas que aún no superaron la validación.',
+        });
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+      setToast({
+        type: 'error',
+        title: 'Error al reprocesar filas',
+        message: requestError.message,
+      });
+    } finally {
+      setReprocessing(false);
     }
   };
 
@@ -436,6 +710,40 @@ export default function UploadExcelView({ role }) {
     mapping.map_fecha_vuelo && mapping.map_fecha_vuelo !== '__NONE__' ? mapping.map_fecha_vuelo : '';
   const mappedHeadersSet = new Set(selectedRealColumns);
   const dynamicColumns = headers.filter((h) => !mappedHeadersSet.has(h));
+
+  const sourceRowsStep3 = allRows.length > 0 ? allRows : previewRows;
+  const step3RowsAnnotated = sourceRowsStep3.map((row) => {
+    const rutVal = getStep3CellValue(row, mapping.map_rut);
+    const nombreVal = getStep3CellValue(row, mapping.map_nombre);
+    const rawFechaVal = activeFechaCol ? getStep3CellValue(row, activeFechaCol) : '';
+    const rutCheck = validateRutModulo11Client(rutVal);
+    const hasMissingNombre = !nombreVal;
+    const hasRowError = !rutCheck.isValid || hasMissingNombre;
+    return {
+      row,
+      rutVal,
+      nombreVal,
+      rawFechaVal,
+      fechaInfo: classifyFlightDateClient(rawFechaVal),
+      rutCheck,
+      hasMissingNombre,
+      hasRowError,
+    };
+  });
+  const step3ErrorCount = step3RowsAnnotated.filter((item) => item.hasRowError).length;
+  const visibleStep3Rows = showOnlyStep3Errors
+    ? step3RowsAnnotated.filter((item) => item.hasRowError)
+    : step3RowsAnnotated;
+  const step3TotalPages = Math.max(1, Math.ceil(visibleStep3Rows.length / STEP3_ROWS_PER_PAGE));
+  const safeStep3Page = Math.min(step3Page, step3TotalPages);
+  const paginatedStep3Rows = visibleStep3Rows.slice(
+    (safeStep3Page - 1) * STEP3_ROWS_PER_PAGE,
+    safeStep3Page * STEP3_ROWS_PER_PAGE
+  );
+  const editedCellsCount = Object.values(rowEdits).reduce(
+    (acc, cols) => acc + Object.keys(cols || {}).length,
+    0
+  );
 
   const stepperSteps = [
     { num: 1, title: '1. Archivo Excel', desc: 'Subida e inspección' },
@@ -1349,32 +1657,103 @@ export default function UploadExcelView({ role }) {
       {!isAdmin && currentStep === 3 && (
         <div className="space-y-6 animate-in fade-in duration-300">
           <div className="p-5 bg-slate-900/70 border border-slate-800 rounded-xl space-y-4">
-            <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-slate-800">
+            <div className="flex flex-wrap justify-between items-center gap-3 pb-3 border-b border-slate-800">
               <div>
-                <h3 className="text-sm font-bold text-white">Previsualización de la Tabla Estandarizada a Subir</h3>
+                <h3 className="text-sm font-bold text-white">
+                  Previsualización y Validación Previa de la Tabla a Subir
+                </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Revisa la estructura completa de la tabla (obligatorias, cruce maestro, variables estándar y extras JSONB) para comprobar si la información está completa antes de confirmar.
+                  Revisa los datos reales detectados, corrige en línea cualquier RUT o campo antes de confirmar y verifica que el dígito verificador cumpla el algoritmo chileno (Módulo 11).
                 </p>
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                 <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                  Mostrando {previewRows.length} filas de muestra
+                  Mostrando {paginatedStep3Rows.length} de {visibleStep3Rows.length} filas
                 </span>
+                {editedCellsCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
+                    ✏️ {editedCellsCount} edición(es) listas para enviar
+                  </span>
+                )}
                 <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                   Cruce Maestro: Habilitación + Faena + C. Costo
                 </span>
               </div>
             </div>
 
-            {/* Tabla de previsualización con estructura estándar fija + JSONB */}
+            {/* Filtro de errores detectados en pre-carga */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-1 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOnlyStep3Errors(false);
+                    setStep3Page(1);
+                  }}
+                  className={`px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    !showOnlyStep3Errors
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Todas ({step3RowsAnnotated.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowOnlyStep3Errors(true);
+                    setStep3Page(1);
+                  }}
+                  className={`px-3 py-1 rounded text-xs font-semibold transition-colors cursor-pointer ${
+                    showOnlyStep3Errors
+                      ? 'bg-rose-600 text-white'
+                      : step3ErrorCount > 0
+                        ? 'text-rose-400 hover:bg-rose-500/10'
+                        : 'text-emerald-400 hover:bg-emerald-500/10'
+                  }`}
+                >
+                  {step3ErrorCount > 0
+                    ? `⚠️ Con errores detectados (${step3ErrorCount})`
+                    : '✓ Sin errores de formato (0)'}
+                </button>
+              </div>
+              {step3TotalPages > 1 && (
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <button
+                    type="button"
+                    disabled={safeStep3Page <= 1}
+                    onClick={() => setStep3Page((p) => Math.max(1, p - 1))}
+                    className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 disabled:opacity-40 cursor-pointer"
+                  >
+                    ← Ant.
+                  </button>
+                  <span>
+                    Pág. {safeStep3Page} / {step3TotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeStep3Page >= step3TotalPages}
+                    onClick={() => setStep3Page((p) => Math.min(step3TotalPages, p + 1))}
+                    className="px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 disabled:opacity-40 cursor-pointer"
+                  >
+                    Sig. →
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tabla de previsualización editable con estructura estándar fija + JSONB */}
             <div className="border border-slate-800 rounded-xl overflow-hidden shadow-xl shadow-black/20">
               <div className="overflow-x-auto max-h-96">
                 <table className="w-full text-left text-xs text-slate-300 whitespace-nowrap">
                   <thead className="bg-slate-900 text-slate-400 uppercase tracking-wider sticky top-0 z-10 border-b border-slate-800">
                     <tr>
                       <th className="p-3 w-14 font-mono text-slate-500"># Fila</th>
-                      <th className="p-3 font-semibold text-amber-400">
-                        RUT ({mapping.map_rut})
+                      <th
+                        className="p-3 font-semibold text-amber-400"
+                        title="El Dígito Verificador (DV) se valida con el algoritmo oficial chileno Módulo 11 (pesos 2 al 7 de derecha a izquierda)."
+                      >
+                        RUT ({mapping.map_rut}) · DV Módulo 11
                       </th>
                       <th className="p-3 font-semibold text-sky-400">
                         Nombre Completo ({mapping.map_nombre})
@@ -1401,47 +1780,119 @@ export default function UploadExcelView({ role }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 bg-slate-950/40">
-                    {previewRows.map((row) => {
-                      const rutVal = cleanDisplayValue(row.data[mapping.map_rut]);
-                      const nombreVal = cleanDisplayValue(row.data[mapping.map_nombre]);
-                      const rawFechaVal = activeFechaCol ? row.data[activeFechaCol] : '';
-                      const fechaInfo = classifyFlightDateClient(rawFechaVal);
-                      const isFormatOk = checkRutFormat(rutVal);
-
+                    {paginatedStep3Rows.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={5 + OPTIONAL_TRAVEL_FIELDS.length + dynamicColumns.length}
+                          className="p-6 text-center text-slate-400"
+                        >
+                          No hay filas que coincidan con el filtro seleccionado.
+                        </td>
+                      </tr>
+                    )}
+                    {paginatedStep3Rows.map(({ row, rutVal, nombreVal, rawFechaVal, fechaInfo, rutCheck, hasMissingNombre, hasRowError }) => {
                       return (
-                        <tr key={row.fila} className="hover:bg-slate-800/30 transition-colors">
-                          <td className="p-3 font-mono text-slate-500">#{row.fila}</td>
+                        <tr
+                          key={row.fila}
+                          className={`transition-colors ${
+                            hasRowError
+                              ? 'bg-rose-950/20 hover:bg-rose-950/30'
+                              : 'hover:bg-slate-800/30'
+                          }`}
+                        >
+                          <td className="p-3 font-mono text-slate-400 font-semibold">#{row.fila}</td>
                           <td className="p-3">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono font-semibold text-white">{rutVal || '—'}</span>
-                              {rutVal && (
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={rutVal}
+                                  onChange={(e) =>
+                                    updateStep3Cell(row.fila, mapping.map_rut, e.target.value)
+                                  }
+                                  placeholder="Ej: 12345678-9"
+                                  className={`w-32 px-2 py-1 rounded text-xs font-mono bg-slate-900 border focus:outline-none ${
+                                    rutCheck.isValid
+                                      ? 'border-slate-700 text-white focus:border-emerald-500'
+                                      : 'border-rose-500/70 text-rose-200 focus:border-rose-400'
+                                  }`}
+                                />
                                 <span
-                                  className={`text-[9px] px-1.5 py-0.5 rounded font-mono ${
-                                    isFormatOk
+                                  title={
+                                    rutCheck.isValid
+                                      ? 'Dígito verificador correcto según el algoritmo oficial chileno Módulo 11 (pesos 2 al 7).'
+                                      : 'El Dígito Verificador después del guion no coincide con el cálculo matemático chileno (Módulo 11).'
+                                  }
+                                  className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                                    rutCheck.isValid
                                       ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                                      : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                                      : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
                                   }`}
                                 >
-                                  {isFormatOk ? '✓ Módulo 11 OK' : '⚠️ Formato atípico'}
+                                  {rutCheck.isValid
+                                    ? '✓ RUT Válido (DV)'
+                                    : rutCheck.isEmpty
+                                      ? '✕ Vacío'
+                                      : rutCheck.expectedDv
+                                        ? `✕ DV Inválido (esp: -${rutCheck.expectedDv})`
+                                        : `✕ ${rutCheck.reason}`}
                                 </span>
-                              )}
+                                {rutCheck.suggestedRut && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateStep3Cell(
+                                        row.fila,
+                                        mapping.map_rut,
+                                        rutCheck.suggestedRut
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 cursor-pointer"
+                                    title={`Aplicar dígito verificador sugerido: ${rutCheck.suggestedRut}`}
+                                  >
+                                    Aplicar -{rutCheck.expectedDv}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           </td>
-                          <td className="p-3 font-medium text-slate-200">{nombreVal || '—'}</td>
+                          <td className="p-3">
+                            <input
+                              type="text"
+                              value={nombreVal}
+                              onChange={(e) =>
+                                updateStep3Cell(row.fila, mapping.map_nombre, e.target.value)
+                              }
+                              placeholder="Nombre obligatorio"
+                              className={`w-44 px-2 py-1 rounded text-xs bg-slate-900 border focus:outline-none ${
+                                hasMissingNombre
+                                  ? 'border-rose-500/70 text-rose-200 focus:border-rose-400'
+                                  : 'border-slate-700 text-slate-200 focus:border-sky-500'
+                              }`}
+                            />
+                          </td>
                           <td className="p-3">
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">
                               🏛️ Maestro_Personas (Al procesar)
                             </span>
                           </td>
                           <td className="p-3">
-                            {activeFechaCol && fechaInfo.normalized !== '—' ? (
+                            {activeFechaCol ? (
                               <div className="flex flex-col gap-0.5">
-                                <span className="font-mono text-emerald-300 font-semibold">
-                                  {fechaInfo.normalized}
-                                </span>
-                                <span className="text-[9px] text-slate-400">
-                                  {fechaInfo.formatType}
-                                </span>
+                                <input
+                                  type="text"
+                                  value={rawFechaVal}
+                                  onChange={(e) =>
+                                    updateStep3Cell(row.fila, activeFechaCol, e.target.value)
+                                  }
+                                  placeholder="YYYY-MM-DD"
+                                  className="w-32 px-2 py-1 rounded text-xs font-mono bg-slate-900 border border-slate-700 text-emerald-300 focus:outline-none focus:border-emerald-500"
+                                />
+                                {fechaInfo.normalized !== '—' && (
+                                  <span className="text-[9px] text-slate-400">
+                                    {fechaInfo.normalized} · {fechaInfo.formatType}
+                                  </span>
+                                )}
                               </div>
                             ) : (
                               <span className="text-slate-500 italic">—</span>
@@ -1449,11 +1900,19 @@ export default function UploadExcelView({ role }) {
                           </td>
                           {OPTIONAL_TRAVEL_FIELDS.map((field) => {
                             const colName = mapping[field.key];
-                            const cellVal = colName ? cleanDisplayValue(row.data[colName]) : '';
+                            const cellVal = colName ? getStep3CellValue(row, colName) : '';
                             return (
                               <td key={field.key} className="p-3">
-                                {cellVal ? (
-                                  <span className="text-slate-200">{cellVal}</span>
+                                {colName ? (
+                                  <input
+                                    type="text"
+                                    value={cellVal}
+                                    onChange={(e) =>
+                                      updateStep3Cell(row.fila, colName, e.target.value)
+                                    }
+                                    placeholder="—"
+                                    className="w-28 px-2 py-1 rounded text-xs bg-slate-900 border border-slate-800 text-slate-200 focus:outline-none focus:border-amber-500"
+                                  />
                                 ) : (
                                   <span className="text-slate-600 italic">—</span>
                                 )}
@@ -1462,7 +1921,7 @@ export default function UploadExcelView({ role }) {
                           })}
                           {dynamicColumns.map((col) => (
                             <td key={col} className="p-3 text-amber-200/90 font-mono text-[11px]">
-                              {cleanDisplayValue(row.data[col]) || '—'}
+                              {getStep3CellValue(row, col) || '—'}
                             </td>
                           ))}
                         </tr>
@@ -1479,7 +1938,7 @@ export default function UploadExcelView({ role }) {
                 <span>🛡️</span> Garantía de Seguridad y Cumplimiento Normativo (Ley N° 19.628)
               </p>
               <p className="text-[11px] text-slate-300">
-                Al confirmar, el backend procesará el archivo en milisegundos aplicando: 1) Limpieza y sanitización de celdas con Pandas, 2) Validación matemática del dígito verificador Módulo 11, 3) Cotejo contra el Maestro de Personas con inyección de Faena oficial, 4) Cifrado simétrico AES-128 con firma HMAC-SHA256 y persistencia atómica en PostgreSQL.
+                Al confirmar, el backend procesará el archivo (incluyendo cualquier corrección hecha en esta vista) aplicando: 1) Limpieza y sanitización de celdas con Pandas, 2) Validación matemática del dígito verificador del RUT chileno (Módulo 11: fórmula oficial de pesos 2..7 que comprueba el carácter tras el guion), 3) Cotejo contra el Maestro de Personas con inyección de Faena oficial, y 4) Cifrado simétrico AES-128 con firma HMAC-SHA256 en PostgreSQL.
               </p>
             </div>
 
@@ -1590,9 +2049,14 @@ export default function UploadExcelView({ role }) {
                     </div>
 
                     {/* Fase 2 */}
-                    <div className="p-3.5 bg-slate-950/60 border border-slate-800/80 rounded-lg space-y-1">
+                    <div
+                      className="p-3.5 bg-slate-950/60 border border-slate-800/80 rounded-lg space-y-1"
+                      title="Módulo 11 es el algoritmo matemático chileno estándar para validar el dígito verificador del RUT (después del guion)."
+                    >
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-200">Fase 2: Módulo 11</span>
+                        <span className="text-xs font-bold text-slate-200">
+                          Fase 2: Dígito Verificador RUT
+                        </span>
                         <span className="text-xs">🧮</span>
                       </div>
                       <p className="text-[11px] text-emerald-400 font-bold">
@@ -1602,7 +2066,7 @@ export default function UploadExcelView({ role }) {
                         {result.pipeline_trace.rechazadas_modulo11} con DV erróneo
                       </p>
                       <span className="inline-block text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono mt-1">
-                        Algoritmo matemático
+                        Algoritmo Módulo 11
                       </span>
                     </div>
 
@@ -1666,33 +2130,203 @@ export default function UploadExcelView({ role }) {
             </>
           )}
 
-          {/* SGP-22: Detalle de Errores por Fila Excel */}
+          {/* SGP-22: Detalle Completo y Corrección de Filas Rechazadas */}
           {result.detalle_errores?.length > 0 && (
-            <div className="border border-rose-900/30 rounded-xl overflow-hidden shadow-lg shadow-rose-950/20">
-              <div className="bg-rose-950/40 border-b border-rose-900/30 px-4 py-3 flex justify-between items-center">
-                <h3 className="text-xs font-bold text-rose-300 uppercase tracking-wider">
-                  Detalle de Registros Rechazados ({result.detalle_errores.length})
-                </h3>
-                <span className="text-[10px] text-rose-400 font-mono">Tolerancia parcial a fallos activa</span>
+            <div className="border border-rose-900/40 rounded-xl overflow-hidden shadow-lg shadow-rose-950/20 bg-slate-900/50">
+              <div className="bg-rose-950/40 border-b border-rose-900/30 px-4 py-3 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-rose-300 uppercase tracking-wider">
+                    Detalle y Corrección de Registros Rechazados ({result.detalle_errores.length})
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Visualiza los valores exactos que venían en tu Excel, corrige los campos observados y reprocesa solo las filas pendientes sin volver a subir todo el archivo.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadRejectedCsv(
+                        result.detalle_errores,
+                        `rechazados_lote_${String(result.lote_id || 'excel').slice(0, 8)}.csv`
+                      )
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                  >
+                    ⬇ Descargar Rechazados (.CSV)
+                  </button>
+                  {result.detalle_errores.some((item) => !item.corregido) && (
+                    <button
+                      type="button"
+                      disabled={reprocessing}
+                      onClick={handleReprocessRejected}
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-[11px] font-bold shadow cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      {reprocessing ? 'Reprocesando...' : '↻ Reprocesar Fila(s) Corregida(s)'}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="max-h-64 overflow-y-auto">
-                <table className="w-full text-left text-xs text-slate-300">
-                  <thead className="bg-slate-900/80 text-slate-500 sticky top-0">
+
+              {correctionResult && (
+                <div className="px-4 py-3 bg-emerald-950/30 border-b border-emerald-500/30 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-emerald-300 font-semibold">
+                    ✓ Subsanación registrada en Lote{' '}
+                    <span className="font-mono">{correctionResult.lote_id}</span>:{' '}
+                    {correctionResult.total_procesados} fila(s) aprobada(s) y{' '}
+                    {correctionResult.total_errores} pendiente(s).
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    Auditable en Trazabilidad de Auditoría y Mis Cargas
+                  </span>
+                </div>
+              )}
+
+              <div className="max-h-[420px] overflow-auto">
+                <table className="w-full text-left text-xs text-slate-300 whitespace-nowrap">
+                  <thead className="bg-slate-900/95 text-slate-400 uppercase tracking-wider sticky top-0 z-10 border-b border-slate-800 text-[11px]">
                     <tr>
-                      <th className="p-3 w-28 font-medium">Fila Excel</th>
-                      <th className="p-3 font-medium">Código / Motivo del Rechazo</th>
+                      <th className="p-3 w-20 font-mono"># Fila</th>
+                      <th className="p-3 text-rose-300">Motivo del Rechazo</th>
+                      <th className="p-3 text-amber-400">RUT Ingresado</th>
+                      <th className="p-3 text-sky-400">Nombre Ingresado</th>
+                      <th className="p-3 text-emerald-400">Fecha Vuelo</th>
+                      <th className="p-3">Origen</th>
+                      <th className="p-3">Destino</th>
+                      <th className="p-3">Aerolínea</th>
+                      <th className="p-3">Turno</th>
+                      <th className="p-3">Teléfono</th>
+                      <th className="p-3">Anotaciones</th>
+                      <th className="p-3 text-amber-300">Columnas Extras (JSONB)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/50 bg-slate-900/30">
-                    {result.detalle_errores.map((item, idx) => (
-                      <tr key={`${item.fila}-${idx}`} className="hover:bg-slate-800/30 transition-colors">
-                        <td className="p-3 font-mono text-rose-400/90 font-semibold">#{item.fila}</td>
-                        <td className="p-3">
-                          <span className="font-semibold text-rose-300">{item.code ? `[${item.code}] ` : ''}</span>
-                          <span>{item.message}</span>
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-slate-800/50 bg-slate-950/40">
+                    {result.detalle_errores.map((item, idx) => {
+                      const draft = rejectedDrafts[item.fila] || {};
+                      const isFixed = Boolean(item.corregido);
+                      const isRutError =
+                        item.campo_error === 'rut' || item.campo_error === 'rut_nombre';
+                      const isNombreError =
+                        item.campo_error === 'nombre' || item.campo_error === 'rut_nombre';
+                      const dynamicEntries = Object.entries(item.datos_dinamicos || {});
+
+                      return (
+                        <tr
+                          key={`${item.fila}-${idx}`}
+                          className={
+                            isFixed
+                              ? 'bg-emerald-950/20 hover:bg-emerald-950/30'
+                              : 'bg-rose-950/10 hover:bg-rose-950/20'
+                          }
+                        >
+                          <td className="p-3 font-mono font-bold text-rose-300">
+                            #{item.fila}
+                            {isFixed && (
+                              <span className="block text-[9px] text-emerald-400 font-semibold mt-0.5">
+                                ✓ Subsanada
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 whitespace-normal min-w-[260px] max-w-sm">
+                            {isFixed ? (
+                              <span className="text-emerald-300 font-semibold">
+                                ✓ Fila corregida y aprobada (Lote{' '}
+                                {String(item.lote_correccion_id || '').slice(0, 8)})
+                              </span>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="text-[11px] text-rose-300">
+                                  <strong className="font-mono text-rose-400">
+                                    [{item.code || 'ERROR'}]
+                                  </strong>{' '}
+                                  {item.message}
+                                </div>
+                                {item.campo_error && (
+                                  <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 font-mono">
+                                    Campo observado: {item.campo_error}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="flex flex-col gap-1">
+                              <input
+                                type="text"
+                                disabled={isFixed}
+                                value={draft.rut ?? (item.rut_ingresado === '—' ? '' : item.rut_ingresado || '')}
+                                onChange={(e) =>
+                                  updateRejectedDraftField(item.fila, 'rut', e.target.value)
+                                }
+                                className={`w-32 px-2 py-1 rounded text-xs font-mono bg-slate-900 border focus:outline-none disabled:opacity-60 ${
+                                  !isFixed && isRutError
+                                    ? 'border-rose-500 text-rose-200 focus:border-amber-400'
+                                    : 'border-slate-700 text-white focus:border-amber-500'
+                                }`}
+                              />
+                              {!isFixed && item.sugerencia_rut && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRejectedDraftField(item.fila, 'rut', item.sugerencia_rut)
+                                  }
+                                  className="text-left text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-mono cursor-pointer"
+                                  title="Dígito verificador calculado automáticamente con Módulo 11"
+                                >
+                                  Usar {item.sugerencia_rut}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <input
+                              type="text"
+                              disabled={isFixed}
+                              value={
+                                draft.nombre ??
+                                (item.nombre_ingresado === '—' ? '' : item.nombre_ingresado || '')
+                              }
+                              onChange={(e) =>
+                                updateRejectedDraftField(item.fila, 'nombre', e.target.value)
+                              }
+                              className={`w-44 px-2 py-1 rounded text-xs bg-slate-900 border focus:outline-none disabled:opacity-60 ${
+                                !isFixed && isNombreError
+                                  ? 'border-amber-500 text-amber-200 focus:border-amber-400'
+                                  : 'border-slate-700 text-slate-200 focus:border-sky-500'
+                              }`}
+                            />
+                          </td>
+                          <td className="p-3">
+                            <input
+                              type="text"
+                              disabled={isFixed}
+                              value={
+                                draft.fecha_vuelo ??
+                                (item.fecha_vuelo === '—' ? '' : item.fecha_vuelo || '')
+                              }
+                              onChange={(e) =>
+                                updateRejectedDraftField(item.fila, 'fecha_vuelo', e.target.value)
+                              }
+                              placeholder="YYYY-MM-DD"
+                              className="w-28 px-2 py-1 rounded text-xs font-mono bg-slate-900 border border-slate-700 text-emerald-300 focus:outline-none disabled:opacity-60"
+                            />
+                          </td>
+                          <td className="p-3 text-slate-300">{item.origen || '—'}</td>
+                          <td className="p-3 text-slate-300">{item.destino || '—'}</td>
+                          <td className="p-3 text-slate-300">{item.aerolinea || '—'}</td>
+                          <td className="p-3 text-slate-300">{item.turno || '—'}</td>
+                          <td className="p-3 text-slate-300 font-mono text-[11px]">
+                            {item.telefono_contacto || '—'}
+                          </td>
+                          <td className="p-3 text-slate-300">{item.anotaciones || '—'}</td>
+                          <td className="p-3 font-mono text-[11px] text-amber-200/90">
+                            {dynamicEntries.length > 0
+                              ? dynamicEntries.map(([k, v]) => `${k}: ${v}`).join(' · ')
+                              : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

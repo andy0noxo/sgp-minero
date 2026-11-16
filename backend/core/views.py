@@ -30,7 +30,7 @@ from .services.audit_service import (
 from .services.excel_reader import FileProcessingError, inspect_excel
 from .services.mapper import MapperValidationError
 from .services.master_person_importer import MasterImportError, import_master_people
-from .services.travel_processor import process_travel_file
+from .services.travel_processor import process_corrected_rows, process_travel_file
 from .services.dashboard import get_dashboard_records
 from .services.upload_history import get_upload_detail, get_upload_history
 from .services.user_management import (
@@ -200,16 +200,49 @@ class UploadProcessView(APIView):
             raise UploadValidationError(
                 "MISSING_MAPPER", "Debe enviar el mapeo de columnas."
             )
+        raw_row_edits = request.data.get("row_edits")
+        row_edits = None
+        if raw_row_edits:
+            try:
+                row_edits = (
+                    json.loads(raw_row_edits)
+                    if isinstance(raw_row_edits, str)
+                    else raw_row_edits
+                )
+            except json.JSONDecodeError as exc:
+                raise UploadValidationError("INVALID_UPLOAD", str(exc)) from exc
         try:
             mapping = (
                 json.loads(raw_mapping) if isinstance(raw_mapping, str) else raw_mapping
             )
-            result = process_travel_file(uploaded_file, mapping, request.user)
+            result = process_travel_file(
+                uploaded_file, mapping, request.user, row_edits=row_edits
+            )
         except (
             json.JSONDecodeError,
             FileProcessingError,
             MapperValidationError,
         ) as exc:
+            raise UploadValidationError("INVALID_UPLOAD", str(exc)) from exc
+        response_status = (
+            status.HTTP_207_MULTI_STATUS
+            if result["total_errores"]
+            else status.HTTP_200_OK
+        )
+        return Response({"data": result}, status=response_status)
+
+
+class UploadProcessCorrectionsView(APIView):
+    permission_classes = (IsCargador,)
+
+    def post(self, request):
+        rows_payload = request.data.get("rows")
+        source_batch_id = request.data.get("lote_origen_id")
+        try:
+            result = process_corrected_rows(
+                rows_payload, request.user, source_batch_id=source_batch_id
+            )
+        except FileProcessingError as exc:
             raise UploadValidationError("INVALID_UPLOAD", str(exc)) from exc
         response_status = (
             status.HTTP_207_MULTI_STATUS

@@ -209,6 +209,16 @@ class AuditLogSerializer(serializers.ModelSerializer):
                     f"'{prev_archivo}'): {tot} registros válidos cifrados con Fernet, "
                     f"{err} rechazados."
                 )
+            if obj.accion == "REPROCESAR_FILAS_CORREGIDAS":
+                lote = str(obj.metadata.get("lote_id", ""))[:8]
+                lote_orig = str(obj.metadata.get("lote_origen_id", ""))[:8]
+                tot = obj.metadata.get("total_procesados", 0)
+                err = obj.metadata.get("total_errores", 0)
+                return (
+                    f"Reprocesamiento de filas corregidas (Lote {lote}, "
+                    f"origen #{lote_orig or 'manual'}): {tot} registros aprobados "
+                    f"y cifrados con Fernet, {err} con error."
+                )
             lote = str(obj.metadata.get("lote_id", ""))[:8]
             tot = obj.metadata.get("total_procesados", 0)
             err = obj.metadata.get("total_errores", 0)
