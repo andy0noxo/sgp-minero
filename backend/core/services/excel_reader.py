@@ -406,13 +406,9 @@ def evaluate_duplicate_upload(fingerprint, user=None, exclude_batch_id=None):
         "lote_id_short": str(matched_batch.id)[:8].upper(),
         "filename": prev_name,
         "nombre_archivo": prev_name,
-        "cargador_rut": (
-            matched_batch.cargador.rut if matched_batch.cargador else "—"
-        ),
+        "cargador_rut": (matched_batch.cargador.rut if matched_batch.cargador else "—"),
         "cargador_email": (
-            matched_batch.cargador.email_corporativo
-            if matched_batch.cargador
-            else "—"
+            matched_batch.cargador.email_corporativo if matched_batch.cargador else "—"
         ),
         "mismo_cargador": bool(user and matched_batch.cargador_id == user.id),
         "fecha_carga": matched_batch.fecha_inicio.strftime("%Y-%m-%d %H:%M:%S"),
